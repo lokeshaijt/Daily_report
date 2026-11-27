@@ -3,9 +3,9 @@ import openpyxl, copy, sys, re, collections, datetime
 from openpyxl.styles import PatternFill, Font, Border, Side, Alignment
 from openpyxl.formatting.formatting import ConditionalFormattingList
 from openpyxl.worksheet.filters import SortState, SortCondition
-from .formula_utils import shift_formula
-from .sheet_utils import remove_groupings
-from . import wms_m4 as W
+from mjr_daily_report.formula_utils import shift_formula
+from mjr_daily_report.sheet_utils import remove_groupings
+from mjr_daily_report import wms_m4 as W
 
 thin = Side(style='thin'); ALL = Border(left=thin, right=thin, top=thin, bottom=thin)
 ORANGE = PatternFill('solid', fgColor='FFC000'); NAVY = '1F3864'
@@ -358,7 +358,7 @@ def generate(template, out, report_date, bom, plan, ret, floor, continent_file=N
 
 
 if __name__ == '__main__':
-    # CLI: python -m report.generator template=.. out=.. date=dd-mm-yyyy bom=.. plan=.. ret=.. floor=.. [continent=<xlsx/tsv>]
+    # CLI: python -m mjr_daily_report.generator template=.. out=.. date=dd-mm-yyyy bom=.. plan=.. ret=.. floor=.. [continent=<xlsx/tsv>]
     #      (wms=<manual WMS_VS_M4_NEW>) or (m4=.. wmsstock=.. [dispatch=..])
     a = dict(arg.split('=', 1) for arg in sys.argv[1:])
     res = generate(a['template'], a['out'], datetime.datetime.strptime(a['date'], '%d-%m-%Y'), a['bom'], a['plan'],

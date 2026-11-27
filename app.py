@@ -1,12 +1,14 @@
 """Streamlit app: upload the day's files and download the DAILY REPORT workbook."""
 import datetime
 import os
+import sys
 import tempfile
 import traceback
 
 import streamlit as st
 
-from report import generate
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # make the bundled package importable on Streamlit Cloud
+from mjr_daily_report.generator import generate  # noqa: E402
 
 st.set_page_config(page_title="Daily Report Generator", page_icon="📊", layout="centered")
 st.title("📊 Daily Report Generator")

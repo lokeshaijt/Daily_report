@@ -13,7 +13,7 @@ Data files are uploaded in the app — none are stored in this repository.
 | TBGS_CFC_CTN | Floor Stock report (TBGS_CFC / TBGS_CTN / PKT_CTN) + BOM cartons + continent master |
 | TBGS-LOOSE | Floor Stock report |
 
-Rules (report date = yesterday, WMS stock till yesterday + today's dispatches, etc.) are documented in the code (`report/generator.py`).
+Rules (report date = yesterday, WMS stock till yesterday + today's dispatches, etc.) are documented in the code (`mjr_daily_report/generator.py`).
 
 ## Using the app
 
@@ -35,7 +35,7 @@ streamlit run app.py
 Command line:
 
 ```bash
-python -m report.generator template=prev.xlsx out=new.xlsx date=26-11-2026 bom=bom.xlsx plan=plan.xlsx \
+python -m mjr_daily_report.generator template=prev.xlsx out=new.xlsx date=26-11-2026 bom=bom.xlsx plan=plan.xlsx \
   ret=material_return.xlsx floor=floor_stock.xlsx m4=stock_summary.xlsx wmsstock=wms_stock.xlsx dispatch=dispatch.xlsx
 ```
 
