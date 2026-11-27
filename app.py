@@ -9,6 +9,7 @@ import streamlit as st
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # make the bundled package importable on Streamlit Cloud
 from mjr_daily_report.generator import generate  # noqa: E402
+from mjr_daily_report.validate import check  # noqa: E402
 
 st.set_page_config(page_title="Daily Report Generator", page_icon="📊", layout="centered")
 st.title("📊 Daily Report Generator")
@@ -30,8 +31,8 @@ st.subheader("3. WMS VS M4")
 mode = st.radio("Source", ["Raw files (M4 Stock Report Summary + WMS Stock Report + Dispatch)", "Manual WMS_VS_M4_NEW file"])
 m4 = wms_stock = dispatch = wms_manual = None
 if mode.startswith("Raw"):
-    m4 = st.file_uploader("M4 Stock Report Summary", type=["xlsx"], key="m4")
-    wms_stock = st.file_uploader("WMS Stock Report", type=["xlsx"], key="wms")
+    m4 = st.file_uploader("M4 Stock Report Summary (Stock_Report_Summary-…xlsx)", type=["xlsx"], key="m4")
+    wms_stock = st.file_uploader("WMS Stock Report (WMS export: item_code, bin_no, total_cfc, pallet_no…)", type=["xlsx"], key="wms")
     dispatch = st.file_uploader("Warehouse Dispatch Based on Date Report (optional)", type=["xlsx"], key="dispatch")
 else:
     wms_manual = st.file_uploader("WMS_VS_M4_NEW .xlsx", type=["xlsx"], key="wms_manual")
@@ -63,15 +64,29 @@ missing = [k for k, v in required.items() if v is None]
 if st.button("Generate report", type="primary", disabled=bool(missing)):
     with st.spinner("Generating…"):
         with tempfile.TemporaryDirectory() as tmp:
+            paths = {k: save(v, tmp) for k, v in {
+                'template': template, 'plan': plan, 'floor': floor, 'ret': ret, 'bom': bom,
+                'm4_summary': m4, 'wms_stock': wms_stock, 'dispatch': dispatch, 'wms_manual': wms_manual,
+                'continent': continent, 'contractor': contractor}.items()}
+            # every upload must be the export its box asks for
+            problems = []
+            for key, upload in (('template', template), ('plan', plan), ('floor', floor), ('ret', ret), ('bom', bom),
+                                ('m4_summary', m4), ('wms_stock', wms_stock), ('dispatch', dispatch), ('wms_manual', wms_manual)):
+                if paths[key]:
+                    msg = check(key, paths[key])
+                    if msg: problems.append(f"**{upload.name}** {msg}")
+            if problems:
+                st.error("Please check the uploads:\n\n" + "\n\n".join("- " + p for p in problems))
+                st.stop()
             try:
                 out = os.path.join(tmp, f"DAILY_REPORT_{report_date:%d-%m-%Y}.xlsx")
                 summary = generate(
-                    template=save(template, tmp), out=out,
+                    template=paths['template'], out=out,
                     report_date=datetime.datetime.combine(report_date, datetime.time()),
-                    bom=save(bom, tmp), plan=save(plan, tmp), ret=save(ret, tmp), floor=save(floor, tmp),
-                    continent_file=save(continent, tmp), wms_manual=save(wms_manual, tmp),
-                    m4=save(m4, tmp), wms_stock=save(wms_stock, tmp), dispatch=save(dispatch, tmp),
-                    contractor_file=save(contractor, tmp))
+                    bom=paths['bom'], plan=paths['plan'], ret=paths['ret'], floor=paths['floor'],
+                    continent_file=paths['continent'], wms_manual=paths['wms_manual'],
+                    m4=paths['m4_summary'], wms_stock=paths['wms_stock'], dispatch=paths['dispatch'],
+                    contractor_file=paths['contractor'])
                 with open(out, "rb") as f:
                     data = f.read()
             except Exception as e:  # show the reason instead of a blank page
