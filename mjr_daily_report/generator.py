@@ -70,14 +70,7 @@ def daily_report(wb, plan_path, grp, report_date):
         hide = not (a > p); ws.row_dimensions[8 + i].hidden = hide; excess_rows += (not hide)
     ws.conditional_formatting = ConditionalFormattingList()
     for rule in cf: ws.conditional_formatting.add(f'H8:H{last}', rule)
-    h = last + 2
-    for c, t in ((1, 'CATEGORY TOTAL'), (2, 'PDN QTY')):
-        cell = ws.cell(h, c, t); cell.fill = ORANGE; cell.border = ALL; cell.font = Font(name='Calibri', size=11, bold=True, color=NAVY)
-    for i, (lab, key) in enumerate((('CFC', 'CFC'), ('CTN', 'CTN'), ('LOOSE TBGS', 'TBGS-LOOSE')), 1):
-        a = ws.cell(h + i, 1, lab); a.font = Font(name='Calibri', size=11, bold=True); a.border = ALL
-        b = ws.cell(h + i, 2, f'=SUMIFS($F$8:$F${last},$B$8:$B${last},"{key}")')
-        b.font = Font(name='Calibri', size=11, bold=True); b.border = ALL; b.number_format = style[5].number_format if hasattr(style[5], 'number_format') else ws.cell(8, 6).number_format
-    end = h + 3                     # only the CATEGORY TOTAL table below the main table (other tables removed)
+    end = last                      # nothing below the plan vs actual table
     ws.print_area = f'A1:I{end}'
     missing = sorted({line for _, line, _, _ in rows if line not in {r[0] for r in wb['CONTRACT MASTER'].iter_rows(min_row=2, values_only=True) if r[0]}})
     return {'week': week, 'plan rows': len(rows), 'excess rows shown': excess_rows, 'no contractor': missing,

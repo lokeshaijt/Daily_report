@@ -7,7 +7,7 @@ Data files are uploaded in the app — none are stored in this repository.
 
 | Sheet | Built from |
 |---|---|
-| DAILY REPORT | Week-wise Planning report (plan vs actual, UOM from BOM, contractor, category total; opens filtered to EXCESS > 0) |
+| DAILY REPORT | Week-wise Planning report (plan vs actual, UOM from BOM, contractor; opens filtered to EXCESS > 0) |
 | WMS VS M4 (+ hidden WMS VS M4 RAW) | M4 Stock Report Summary + WMS Stock Report + Warehouse Dispatch report, or a manual WMS_VS_M4_NEW file |
 | BRAND CLOSE -NOT DONE | Combine CBE Material to return from Floor report (item category, sorted by category) |
 | TBGS_CFC_CTN | Floor Stock report (TBGS_CFC / TBGS_CTN / PKT_CTN) + BOM cartons + continent master |
