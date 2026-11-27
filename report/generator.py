@@ -1,0 +1,367 @@
+"""Generate the full DAILY REPORT workbook from the day's input files, using the formatted report in data/template.xlsx as template."""
+import openpyxl, copy, sys, re, collections, datetime
+from openpyxl.styles import PatternFill, Font, Border, Side, Alignment
+from openpyxl.formatting.formatting import ConditionalFormattingList
+from openpyxl.worksheet.filters import SortState, SortCondition
+from .formula_utils import shift_formula
+from .sheet_utils import remove_groupings
+from . import wms_m4 as W
+
+thin = Side(style='thin'); ALL = Border(left=thin, right=thin, top=thin, bottom=thin)
+ORANGE = PatternFill('solid', fgColor='FFC000'); NAVY = '1F3864'
+
+def clear_below(ws, first, ncol):
+    for m in [m for m in ws.merged_cells.ranges if m.max_row >= first]: ws.unmerge_cells(str(m))
+    for r in range(first, ws.max_row + 1):
+        ws.row_dimensions[r].height = None; ws.row_dimensions[r].hidden = False
+        for c in range(1, ncol + 1):
+            cell = ws.cell(r, c); cell.value = None; cell.style = 'Normal'; cell.comment = None
+
+# ---------------- BOM ----------------
+def load_bom(path):
+    bw = openpyxl.load_workbook(path, read_only=True)['Default']
+    grp, fg2ctn, ctn2fg, qty = {}, collections.defaultdict(lambda: collections.defaultdict(set)), collections.defaultdict(set), collections.defaultdict(dict)
+    for r in bw.iter_rows(min_row=7, values_only=True):
+        if not r[3]: continue
+        fg = r[3].strip()
+        if r[6]: grp.setdefault(fg, r[6])
+        if r[20] == 'PRODUCT' and r[24] == 'CTN' and r[25] == 'N':
+            c = r[18].strip(); fg2ctn[fg][r[11]].add(c)
+            if r[11] == 'Y': ctn2fg[c].add(fg); qty[fg][c] = r[23]
+    return grp, fg2ctn, ctn2fg, qty
+
+def num(v):
+    # planning export sometimes stores numbers as text ('0')
+    if isinstance(v, (int, float)): return v
+    try: return float(str(v).replace(',', '').strip()) if v not in (None, '') else 0
+    except ValueError: return 0
+
+# ---------------- DAILY REPORT ----------------
+def daily_report(wb, plan_path, grp, report_date):
+    ws = wb['DAILY REPORT']
+    pw = openpyxl.load_workbook(plan_path, data_only=True)['Report For plan']
+    week = re.search(r'WEEK-(\d+)', str(pw['D1'].value)).group(1)
+    cur, rows = None, []
+    for r in pw.iter_rows(min_row=3, values_only=True):
+        if r[0]: cur = r[0]
+        if r[1] is None: continue
+        p, a = num(r[4]), num(r[8])
+        if p or a: rows.append((str(cur).strip(), str(r[1]).strip(), p, a))
+    rows.sort(key=lambda x: (x[1], x[0]))
+    ws['A4'] = f'WEEK NO: {week}'
+    ws['A5'] = f'DATE :{report_date:%d-%m-%Y}(SHIFT A & B)'
+    style = [copy.copy(ws.cell(8, c)._style) for c in range(1, 15)]
+    cf = [rule for rng in ws.conditional_formatting for rule in rng.rules]
+    clear_below(ws, 8, 14)
+    LABEL = {'TBGS-CFC': 'CFC', 'TBGS-CTN': 'CTN', 'TBGS-LOOSE': 'TBGS-LOOSE'}
+    for i, (item, line, p, a) in enumerate(rows):
+        n = 8 + i; g = grp.get(item)
+        vals = [item, LABEL.get(g, g), line, f'=IFERROR(VLOOKUP(C{n},\'CONTRACT MASTER\'!A:B,2,0),"")', p, a,
+                f'=IF(E{n}<F{n},F{n}-E{n},0)', f'=IF(E{n}<F{n},0,E{n}-F{n})', None]
+        for c in range(1, 15):
+            cell = ws.cell(n, c, vals[c - 1] if c <= 9 else None); cell._style = copy.copy(style[c - 1])
+    last = 7 + len(rows)
+    ws.auto_filter.ref = f'A7:N{last}'; ws.auto_filter.filterColumn = []; ws.auto_filter.sortState = None
+    # open the report filtered to items with EXCESS production only (column G > 0)
+    from openpyxl.worksheet.filters import FilterColumn, CustomFilters, CustomFilter
+    ws.auto_filter.filterColumn.append(FilterColumn(colId=6, customFilters=CustomFilters(customFilter=[CustomFilter(operator='greaterThan', val='0')])))
+    excess_rows = 0
+    for i, (item, line, p, a) in enumerate(rows):
+        hide = not (a > p); ws.row_dimensions[8 + i].hidden = hide; excess_rows += (not hide)
+    ws.conditional_formatting = ConditionalFormattingList()
+    for rule in cf: ws.conditional_formatting.add(f'H8:H{last}', rule)
+    h = last + 2
+    for c, t in ((1, 'CATEGORY TOTAL'), (2, 'PDN QTY')):
+        cell = ws.cell(h, c, t); cell.fill = ORANGE; cell.border = ALL; cell.font = Font(name='Calibri', size=11, bold=True, color=NAVY)
+    for i, (lab, key) in enumerate((('CFC', 'CFC'), ('CTN', 'CTN'), ('LOOSE TBGS', 'TBGS-LOOSE')), 1):
+        a = ws.cell(h + i, 1, lab); a.font = Font(name='Calibri', size=11, bold=True); a.border = ALL
+        b = ws.cell(h + i, 2, f'=SUMIFS($F$8:$F${last},$B$8:$B${last},"{key}")')
+        b.font = Font(name='Calibri', size=11, bold=True); b.border = ALL; b.number_format = style[5].number_format if hasattr(style[5], 'number_format') else ws.cell(8, 6).number_format
+    end = h + 3                     # only the CATEGORY TOTAL table below the main table (other tables removed)
+    ws.print_area = f'A1:I{end}'
+    missing = sorted({line for _, line, _, _ in rows if line not in {r[0] for r in wb['CONTRACT MASTER'].iter_rows(min_row=2, values_only=True) if r[0]}})
+    return {'week': week, 'plan rows': len(rows), 'excess rows shown': excess_rows, 'no contractor': missing,
+            'no UOM': [it for it, *_ in rows if it not in grp]}
+
+# ---------------- WMS VS M4 + RAW ----------------
+def read_dispatch(path):
+    ws = openpyxl.load_workbook(path, read_only=True).worksheets[0]
+    rows = ws.iter_rows(values_only=True); h = {k: i for i, k in enumerate(next(rows)) if k}
+    tot, names, pallets = collections.Counter(), {}, set()
+    for r in rows:
+        iid = r[h['item_code']]
+        if not isinstance(iid, (int, float)): continue
+        tot[int(iid)] += num(r[h['CFC']]); names.setdefault(int(iid), str(r[h['item_name']]).strip()); pallets.add(r[h['pallet_no']])
+    return tot, names, pallets
+
+def wms_vs_m4(wb, manual_path, report_date, m4=None, wmsstock=None, dispatch=None):
+    raw = []; info = {}
+    if manual_path:
+        src = openpyxl.load_workbook(manual_path, data_only=True)['WMS VS M4']
+        for r in src.iter_rows(min_row=3, values_only=True):
+            if r[0] is None: continue
+            c, d, f = (r[2] or 0), (r[3] or 0), (r[5] or 0)
+            raw.append([r[0], r[1], c, d, c - d, f])
+    else:
+        fg, pz, n1 = W.read_m4(m4); wms, n2 = W.read_wms(wmsstock, max_date=report_date)
+        skipped = collections.Counter(); [skipped.update({x[1]: x[2]}) for x in W.SKIPPED_RECEIPTS]
+        info['WMS receipts after report date excluded (CFC)'] = sum(skipped.values()); info['excluded by item'] = dict(skipped)
+        dsp, n3, dpal = read_dispatch(dispatch) if dispatch else (collections.Counter(), {}, set())
+        stockpal = {r[4] for r in openpyxl.load_workbook(wmsstock, read_only=True).worksheets[0].iter_rows(min_row=2, values_only=True)}
+        info['dispatch CFC added'] = sum(dsp.values()); info['dispatch pallets already in stock'] = len(dpal & stockpal)
+        info['PM excluded from FG'] = list(W.EXCLUDED)
+        for i in sorted(set(fg) | set(wms) | set(pz) | set(dsp)):
+            c, d, f = fg.get(i, 0), wms.get(i, 0) + dsp.get(i, 0), pz.get(i, 0)
+            raw.append([i, n1.get(i) or n2.get(i) or n3.get(i), c, d, c - d, f])
+    ws = wb['WMS VS M4']
+    if 'WMS VS M4 RAW' in wb.sheetnames: del wb['WMS VS M4 RAW']
+    tmpl = [copy.copy(ws.cell(3, c)._style) for c in range(1, 10)]; h3 = ws.row_dimensions[3].height
+    cf = [(str(r.sqref), rule) for r in ws.conditional_formatting for rule in r.rules]
+    ws.delete_rows(3, ws.max_row)
+    rs = wb.copy_worksheet(ws); rs.title = 'WMS VS M4 RAW'
+    def fill(sh, rows):
+        for k, r in enumerate(rows, 3):
+            vals = [r[0], r[1], r[2], r[3], f'=C{k}-D{k}', r[5], f'=IF((E{k}+F{k})<0,(E{k}+F{k}),0)', None, None]
+            for c, v in enumerate(vals, 1):
+                cell = sh.cell(k, c, v); cell._style = copy.copy(tmpl[c - 1])
+            sh.row_dimensions[k].height = h3
+        last = 2 + len(rows)
+        sh.auto_filter.ref = f'A2:I{last}'; sh.auto_filter.filterColumn = []
+        sh.conditional_formatting = ConditionalFormattingList()
+        for sq, rule in cf:
+            col, start = sq[0], sq.split(':')[0][1:]
+            sh.conditional_formatting.add(f'{col}{start}:{col}{last}', rule)
+        for col in 'CDE': sh[f'{col}1'] = f'=SUBTOTAL(9,{col}3:{col}{last})'
+        sh['A1'] = report_date; sh['A1'].number_format = 'dd-mm-yyyy'
+    shown = sorted([r for r in raw if r[4] != 0], key=lambda r: r[4])
+    fill(ws, shown); fill(rs, raw); rs.sheet_state = 'hidden'
+    wb.move_sheet(rs, offset=wb.sheetnames.index('WMS VS M4') - wb.sheetnames.index('WMS VS M4 RAW') + 1)
+    return {**info, 'raw items': len(raw), 'shown': len(shown), 'M4<WMS': sum(r[4] < 0 for r in shown), 'M4>WMS': sum(r[4] > 0 for r in shown)}
+
+# ---------------- BRAND CLOSE -NOT DONE ----------------
+def brand_close(wb, ret_path):
+    ws = wb['BRAND CLOSE -NOT DONE']; s = openpyxl.load_workbook(ret_path, data_only=True)
+    # columns: A item id, B item type, C item category, D item name, E UOM, F ageing, G stock qty, H remarks
+    rows = []
+    for name in ('PM', 'BLEND'):
+        for r in s[name].iter_rows(min_row=2, max_col=7, values_only=True):
+            if not (r[0] or r[1]): continue
+            iid, typ, nm, uom, age, qty = r[1:7]
+            cat = str(nm).split()[0].upper() if typ == 'PM-SPECIFIC' and nm else typ
+            rows.append([iid, typ, cat, nm, uom, age, qty, None])
+    # category order: CFC, CTN, ENV, TAG, other PM-SPECIFIC words, PM-GENERIC, PROMO, BLENDB, BLENDS, others
+    spec = sorted({r[2] for r in rows if r[1] == 'PM-SPECIFIC'} - {'CFC', 'CTN', 'ENV', 'TAG'})
+    order = ['CFC', 'CTN', 'ENV', 'TAG'] + spec + ['PM-GENERIC', 'PROMO', 'BLENDB', 'BLENDS']
+    order += sorted({r[2] for r in rows} - set(order), key=str)
+    rows.sort(key=lambda r: (order.index(r[2]), -(r[5] or 0), str(r[3])))
+    style = [copy.copy(ws.cell(3, c)._style) for c in range(1, 9)]; h = ws.row_dimensions[3].height
+    clear_below(ws, 3, 9)
+    for i, r in enumerate(rows, 3):
+        for c, v in enumerate(r, 1):
+            cell = ws.cell(i, c, v); cell._style = copy.copy(style[c - 1])
+        ws.row_dimensions[i].height = h
+    last = 2 + len(rows)
+    ws.auto_filter.ref = f'A2:H{last}'; ws.auto_filter.filterColumn = []
+    ws.auto_filter.sortState = SortState(ref=f'A3:H{last}', sortCondition=[SortCondition(ref=f'C3:C{last}', descending=False)])
+    cats = list(dict.fromkeys(r[2] for r in rows))
+    # (item category total table removed at user's request)
+    return {'PM+blend rows': len(rows), 'categories': cats}
+
+# ---------------- TBGS_CFC_CTN ----------------
+def cfc_ctn(wb, floor_path, bom, cmaster):
+    grp, fg2ctn, ctn2fg, qty = bom
+    fs = openpyxl.load_workbook(floor_path, data_only=True)
+    cfc = [list(r[1:13]) for r in fs['TBGS_CFC'].iter_rows(min_row=2, max_col=13, values_only=True) if r[1]]
+    ctn = {}
+    for s in ('TBGS_CTN', 'PKT_CTN'):
+        for r in fs[s].iter_rows(min_row=2, max_col=8, values_only=True):
+            if r[1]: ctn[str(r[1]).strip()] = r
+    def ctns_for(fg):
+        d = fg2ctn.get(fg, {}); names = d.get('Y') or (set().union(*d.values()) if d else set())
+        return sorted(n for n in names if n in ctn)
+    hits = [ctns_for(str(r[0]).strip()) for r in cfc]
+    parent = list(range(len(cfc)))
+    def find(i):
+        while parent[i] != i: parent[i] = parent[parent[i]]; i = parent[i]
+        return i
+    first = {}
+    for i, hs in enumerate(hits):
+        for h in hs:
+            if h in first: parent[find(i)] = find(first[h])
+            else: first[h] = i
+    comp = collections.defaultdict(list)
+    for i in range(len(cfc)): comp[find(i)].append(i)
+    blocks = [{'rows': [cfc[i] for i in idx], 'ctns': sorted({h for i in idx for h in hits[i]}), 'cfc': True} for idx in comp.values()]
+    extra = [n for n in ctn if n not in first]
+    cand = {n: sorted(f for f in ctn2fg.get(n, []) if f != 'FG TEA SAMPLES') for n in extra}
+    single = {cand[n][0] for n in extra if len(cand[n]) == 1}
+    eg = collections.OrderedDict()
+    for n in extra:
+        c = cand[n]
+        if len(c) > 1 and len(set(c) & single) == 1: c = sorted(set(c) & single)
+        eg.setdefault(tuple(c) if c else (n,), []).append(n)
+    for fgs, cs in eg.items():
+        blocks.append({'rows': [[f] + [None] * 11 for f in fgs], 'ctns': cs, 'cfc': False})
+    # continent: user-supplied master first, then the floor report's own value
+    unknown = []; dropped = []
+    for b in blocks:
+        for r in b['rows']:
+            key = ' '.join(str(r[0]).split()).upper()
+            if key in cmaster: r[1] = cmaster[key]
+            elif not r[1]: unknown.append(r[0])
+        # carton-only groups: keep only FGs that have orders (are in the continent master)
+        if not b['cfc']:
+            keep = [r for r in b['rows'] if ' '.join(str(r[0]).split()).upper() in cmaster]
+            if keep:
+                dropped.extend(r[0] for r in b['rows'] if r not in keep); b['rows'] = keep
+        b['rows'].sort(key=lambda r: (r[1] or '~', str(r[0]).strip()))
+        b['cont'] = next((r[1] for r in b['rows'] if r[1]), None)
+    blocks.sort(key=lambda b: (b['cont'] or '~', str(b['rows'][0][0]).strip()))
+    ws = wb['TBGS_CFC_CTN']
+    # layout: A item, B continent, C stock CFC, D cases/pallet, E =C-D, F,G,H hidden, I days since production,
+    #         J CTN name (one row per carton in the FG's BOM), K stock qty CTN, L days stock available (CTN)
+    tr = next(r for r in range(3, ws.max_row + 1) if isinstance(ws.cell(r, 5).value, str) and ws.cell(r, 11).value is not None)
+    style = [copy.copy(ws.cell(tr, c)._style) for c in range(1, 13)]
+    clear_below(ws, 3, 14)
+    ACC0 = '_ * #,##0_ ;_ * \\-#,##0_ ;_ * "-"??_ ;_ @_ '
+    def bom_ctns(fg):
+        d = fg2ctn.get(str(fg).strip(), {}); names = d.get('Y') or (set().union(*d.values()) if d else set())
+        return sorted(names)
+    n = 3; multi = []
+    for b in blocks:
+        bstart = n; ctn_rows = []
+        for r in b['rows']:
+            cl = bom_ctns(r[0])
+            if not cl: cl = [None]
+            if len(cl) > 1: multi.append((r[0], len(cl)))
+            fstart = n
+            vals = list(r[:2]) + list(r[5:12])                       # A..I
+            vals = [round(v) if isinstance(v, float) else v for v in vals]
+            vals[4] = f'=(C{n}-D{n})' if (b['cfc'] and r[6] is not None) else None
+            for k, c in enumerate(cl):
+                for col in range(1, 13):
+                    cell = ws.cell(n, col); cell._style = copy.copy(style[col - 1])
+                if k == 0:
+                    for col, v in enumerate(vals, 1): ws.cell(n, col).value = v
+                ws.cell(n, 10).value = c
+                ws.cell(n, 10).alignment = copy.copy(ws.cell(n, 1).alignment)
+                if c in ctn:
+                    ws.cell(n, 11).value = round(ctn[c][3]); ws.cell(n, 12).value = ctn[c][7]
+                ws.cell(n, 11).number_format = ACC0
+                ctn_rows.append((n, c)); n += 1
+            if n - 1 > fstart:                                        # merge FG cells across its carton rows
+                for col in range(1, 10):
+                    ws.merge_cells(start_row=fstart, start_column=col, end_row=n - 1, end_column=col)
+                    ws.cell(fstart, col).alignment = Alignment(horizontal=ws.cell(fstart, col).alignment.horizontal, vertical='center', wrap_text=col == 1)
+        # a carton shared by consecutive FG rows: show it once (merge name, stock, days)
+        i = 0
+        while i < len(ctn_rows):
+            j = i
+            while j + 1 < len(ctn_rows) and ctn_rows[j + 1][1] == ctn_rows[i][1] and ctn_rows[i][1] is not None: j += 1
+            if j > i:
+                r1, r2 = ctn_rows[i][0], ctn_rows[j][0]
+                for col in (10, 11, 12):
+                    for rr in range(r1 + 1, r2 + 1): ws.cell(rr, col).value = None
+                    ws.merge_cells(start_row=r1, start_column=col, end_row=r2, end_column=col)
+                    ws.cell(r1, col).alignment = Alignment(horizontal=ws.cell(r1, col).alignment.horizontal, vertical='center')
+            i = j + 1
+    last = n - 1
+    ws.auto_filter.ref = f'A2:L{last}'; ws.auto_filter.filterColumn = []; ws.auto_filter.sortState = None
+    unknown = [u for u in unknown if u not in dropped]
+    return {'dropped (no orders)': dropped, 'no continent': unknown, 'rows': last - 2, 'CFC items': len(cfc), 'with CTN stock': sum(1 for h in hits if h), 'CTN-only rows': sum(len(b['rows']) for b in blocks if not b['cfc']), 'FGs with >1 CTN': multi}
+
+# ---------------- TBGS-LOOSE ----------------
+def loose(wb, floor_path):
+    ws = wb['TBGS-LOOSE ']; src = openpyxl.load_workbook(floor_path)['TBGS-LOOSE']
+    from openpyxl.cell.cell import MergedCell
+    n = 0
+    for row in src.iter_rows(min_row=1, max_row=src.max_row, min_col=2, max_col=src.max_column):
+        for c in row:
+            t = ws.cell(c.row, c.column - 1)
+            if isinstance(t, MergedCell): continue
+            v = c.value
+            if isinstance(v, str) and v.startswith('='): v = shift_formula(v)
+            if t.value != v: t.value = v; n += 1
+    return {'cells updated': n}
+
+
+# ---------------- CONTINENT MASTER (hidden sheet inside the report) ----------------
+def ckey(name): return ' '.join(str(name).replace('\xa0', ' ').split()).upper()
+
+def read_continent_file(path):
+    """ITEM NAME -> CONTINENT from an uploaded .xlsx (first two columns) or tab/comma separated text file."""
+    out = {}
+    if str(path).lower().endswith(('.xlsx', '.xlsm')):
+        ws = openpyxl.load_workbook(path, data_only=True).worksheets[0]
+        rows = ws.iter_rows(values_only=True)
+    else:
+        rows = (re.split(r'\t|,', line.rstrip('\n'), maxsplit=1) for line in open(path, encoding='utf-8-sig'))
+    for r in rows:
+        if not r or len(r) < 2 or not r[0] or not r[1]: continue
+        if str(r[0]).strip().upper() == 'ITEM NAME': continue
+        out[str(r[0]).strip()] = str(r[1]).strip()
+    return out
+
+def continent_master(wb, extra=None):
+    """read the hidden CONTINENT MASTER sheet, merge `extra` (dict) into it, write it back, return lookup dict."""
+    names = {}
+    if 'CONTINENT MASTER' in wb.sheetnames:
+        for r in wb['CONTINENT MASTER'].iter_rows(min_row=2, values_only=True):
+            if r and r[0] and r[1]: names[ckey(r[0])] = (str(r[0]).strip(), str(r[1]).strip())
+        del wb['CONTINENT MASTER']
+    for k, v in (extra or {}).items(): names[ckey(k)] = (k, v)
+    ws = wb.create_sheet('CONTINENT MASTER'); ws.sheet_state = 'hidden'
+    ws.append(['ITEM NAME', 'CONTINANT'])
+    for k in sorted(names, key=lambda k: (names[k][1], k)): ws.append(list(names[k]))
+    ws.column_dimensions['A'].width = 70; ws.column_dimensions['B'].width = 16
+    return {k: v[1] for k, v in names.items()}
+
+def update_contract_master(wb, mc_path):
+    """rebuild the hidden CONTRACT MASTER sheet (MACHINE LINE -> PACKER) from an MC Contractor master file."""
+    ws = openpyxl.load_workbook(mc_path, data_only=True).worksheets[0]
+    cm = {}
+    for r in ws.iter_rows(min_row=2, values_only=True):
+        if r and r[0] and str(r[0]).strip() not in cm: cm[str(r[0]).strip()] = r[1]
+    # the planning report uses short names for two FFS lines
+    for a, src in {'FFS POUCH': 'Pearl Pack-FFS POUCH', 'FFS POUCH - 13G- 40G': 'Shubam-FFS POUCH - 13G- 40G'}.items():
+        if src in cm: cm.setdefault(a, cm[src])
+    cs = wb['CONTRACT MASTER']
+    cs.delete_rows(2, cs.max_row)
+    for i, (k, v) in enumerate(cm.items(), 2): cs.cell(i, 1, k); cs.cell(i, 2, v)
+    return len(cm)
+
+def generate(template, out, report_date, bom, plan, ret, floor, continent_file=None,
+             wms_manual=None, m4=None, wms_stock=None, dispatch=None, contractor_file=None):
+    """Build the daily report workbook. Either `wms_manual` (WMS_VS_M4_NEW file) or `m4` + `wms_stock` (+ `dispatch`) is required.
+    Returns a dict with a short summary per sheet."""
+    if not wms_manual and not (m4 and wms_stock):
+        raise ValueError('Give either the manual WMS VS M4 file, or the M4 Stock Report Summary + WMS Stock Report.')
+    W.reset()
+    wb = openpyxl.load_workbook(template)
+    b = load_bom(bom)
+    summary = {}
+    if contractor_file: summary['CONTRACT MASTER'] = {'machine lines': update_contract_master(wb, contractor_file)}
+    summary['DAILY REPORT'] = daily_report(wb, plan, b[0], report_date)
+    summary['WMS VS M4'] = wms_vs_m4(wb, wms_manual, report_date, m4, wms_stock, dispatch)
+    summary['BRAND CLOSE -NOT DONE'] = brand_close(wb, ret)
+    cm = continent_master(wb, read_continent_file(continent_file) if continent_file else None)
+    summary['TBGS_CFC_CTN'] = cfc_ctn(wb, floor, b, cm)
+    summary['TBGS_CFC_CTN']['continent master items'] = len(cm)
+    summary['TBGS-LOOSE'] = loose(wb, floor)
+    remove_groupings(wb)
+    wb['TBGS_CFC_CTN'].column_dimensions['J'].outline_level = 1      # CTN Name column stays grouped
+    wb['TBGS_CFC_CTN'].sheet_format.outlineLevelCol = 1
+    wb.calculation.fullCalcOnLoad = True                              # Excel recalculates all formulas on open
+    wb.active = 0
+    wb.save(out)
+    return summary
+
+
+if __name__ == '__main__':
+    # CLI: python -m report.generator template=.. out=.. date=dd-mm-yyyy bom=.. plan=.. ret=.. floor=.. [continent=<xlsx/tsv>]
+    #      (wms=<manual WMS_VS_M4_NEW>) or (m4=.. wmsstock=.. [dispatch=..])
+    a = dict(arg.split('=', 1) for arg in sys.argv[1:])
+    res = generate(a['template'], a['out'], datetime.datetime.strptime(a['date'], '%d-%m-%Y'), a['bom'], a['plan'],
+                   a['ret'], a['floor'], a.get('continent'),
+                   a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'))
+    for k, v in res.items(): print(k, v)
