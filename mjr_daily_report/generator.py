@@ -275,6 +275,13 @@ def loose(wb, floor_path):
             v = c.value
             if isinstance(v, str) and v.startswith('='): v = shift_formula(v)
             if t.value != v: t.value = v; n += 1
+    # Item Name (column B): wrapped, wide column, fixed single-height rows (rows must not grow with the text)
+    ws.column_dimensions['B'].width = 54
+    last = max([r for r in range(3, ws.max_row + 1) if ws.cell(r, 2).value] or [2])
+    for r in range(3, last + 1):
+        c = ws.cell(r, 2)
+        c.alignment = Alignment(horizontal=c.alignment.horizontal, vertical='center', wrap_text=True)
+        ws.row_dimensions[r].height = 18
     return {'cells updated': n}
 
 
