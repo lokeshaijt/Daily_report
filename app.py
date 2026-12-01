@@ -28,10 +28,10 @@ floor = st.file_uploader("Floor Stock Report", type=["xlsx"], key="floor")
 ret = st.file_uploader("Combine CBE Material to return from Floor Report", type=["xlsx"], key="ret")
 
 st.subheader("3. WMS VS M4")
-mode = st.radio("Source", ["Raw files (M4 Stock Report Summary + WMS Stock Report + Dispatch)", "Manual WMS_VS_M4_NEW file"])
+mode = st.radio("Source", ["Raw files (M4 stock + WMS Stock Report + Dispatch)", "Manual WMS_VS_M4_NEW file"])
 m4 = wms_stock = dispatch = wms_manual = None
 if mode.startswith("Raw"):
-    m4 = st.file_uploader("M4 Stock Report Summary (Stock_Report_Summary-…xlsx)", type=["xlsx"], key="m4")
+    m4 = st.file_uploader("M4 stock: Stock Report Summary or lot-wise Stock Report", type=["xlsx"], key="m4")
     wms_stock = st.file_uploader("WMS Stock Report (WMS export: item_code, bin_no, total_cfc, pallet_no…)", type=["xlsx"], key="wms")
     dispatch = st.file_uploader("Warehouse Dispatch Based on Date Report (optional)", type=["xlsx"], key="dispatch")
 else:

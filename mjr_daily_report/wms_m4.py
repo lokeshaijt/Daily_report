@@ -14,12 +14,15 @@ PZ_UOMS = {'CFC', 'BAG'}   # finished-goods units only (PZ also holds PM / loose
 def read_m4(path):
     ws = openpyxl.load_workbook(path, read_only=True).worksheets[0]
     fg, pz, names = collections.Counter(), collections.Counter(), {}
-    hdr = None; wh = None
+    hdr = None; wh = None; lot = False
     for r in ws.iter_rows(values_only=True):
         if hdr is None:
-            if r and 'Warehouse_Name' in r and 'ItemId' in r:
+            if r and 'Warehouse_Name' in r and ('ItemId' in r or 'Item Id' in r):
                 hdr = {k: i for i, k in enumerate(r) if k}
+                lot = 'Lot_Code' in hdr          # lot-wise M4 Stock Report instead of the Stock Report Summary
+                if lot: hdr.update({'ItemId': hdr['Item Id'], 'Qty Total': hdr['Qty']})
             continue
+        if lot and r[hdr['Item_Type_Name']] != 'PRODUCT': continue
         if r[hdr['Warehouse_Name']]: wh = str(r[hdr['Warehouse_Name']]).strip()
         iid = r[hdr['ItemId']]
         if not isinstance(iid, (int, float)): continue

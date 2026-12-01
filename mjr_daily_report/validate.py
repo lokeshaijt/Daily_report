@@ -11,7 +11,7 @@ LABELS = {
     'dispatch': 'Warehouse Dispatch Based on Date report',
     'wms_manual': 'manual WMS_VS_M4_NEW file',
     'bom': 'BOM Routing Grid',
-    'm4_lot': 'M4 lot-wise Stock Report (not used by the daily report)',
+    'm4_lot': 'M4 lot-wise Stock Report',
 }
 
 
@@ -50,7 +50,7 @@ def identify(path):
 def check(expected, path):
     """-> None if the file matches the upload box, else a message for the user."""
     got = identify(path)
-    if got == expected:
+    if got == expected or (expected == 'm4_summary' and got == 'm4_lot'):   # lot-wise M4 stock works too
         return None
     if got is None:
         return f"doesn't look like a {LABELS[expected]} (headers/sheets not recognised)."
