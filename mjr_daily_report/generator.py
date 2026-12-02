@@ -117,6 +117,7 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None):
     missing = sorted({line for _, line, *_ in rows if line not in {r[0] for r in wb['CONTRACT MASTER'].iter_rows(min_row=2, values_only=True) if r[0]}})
     info = {'week': week, 'plan rows': len(rows), 'excess rows shown': excess_rows, 'no contractor': missing,
             'no UOM': [it for it, *_ in rows if it not in grp]}
+    info['_items'] = [r[0] for r in rows]
     if plan_prev:
         info['items only in Monday plan'] = sum(1 for k in keys if k not in cur)
     return info
@@ -178,15 +179,44 @@ def wms_vs_m4(wb, manual_path, report_date, m4=None, wmsstock=None, dispatch=Non
     return {**info, 'raw items': len(raw), 'shown': len(shown), 'M4<WMS': sum(r[4] < 0 for r in shown), 'M4>WMS': sum(r[4] > 0 for r in shown)}
 
 # ---------------- BRAND CLOSE -NOT DONE ----------------
-def brand_close(wb, ret_path):
+def _norm(x):
+    return ' '.join(str(x).replace('\xa0', ' ').split()).upper()
+
+
+def load_exploded(path):
+    """Exploded BOM workbook -> {FG name: {component names}} (sheet 'Exploded BOM' + 'Blend Name')."""
+    wb = openpyxl.load_workbook(path, read_only=True)
+    comp = collections.defaultdict(set)
+    for sheet, first in (('Exploded BOM', 3), ('Blend Name', 2)):
+        if sheet not in wb.sheetnames: continue
+        for r in wb[sheet].iter_rows(min_row=first, values_only=True):
+            if len(r) > 3 and r[1] and r[3] and _norm(r[1]) not in ('FG NAME',):
+                comp[_norm(r[1])].add(_norm(r[3]))
+    if not comp: raise ValueError('Exploded BOM: no FG Name / Item Name rows found')
+    return comp
+
+
+def materials_used(comp, fgs):
+    """all components (exploding sub-assemblies) used by the given FG names."""
+    out, todo = set(), [_norm(f) for f in fgs]
+    while todo:
+        for c in comp.get(todo.pop(), ()):
+            if c not in out: out.add(c); todo.append(c)
+    return out
+
+
+def brand_close(wb, ret_path, used=None):
+    """used: names of raw materials used by week-plan FGs (from the Exploded BOM) -> left out of the sheet."""
     ws = wb['BRAND CLOSE -NOT DONE']; s = openpyxl.load_workbook(ret_path, data_only=True)
     # columns: A item id, B item type, C item category, D item name, E UOM, F ageing, G stock qty, H remarks
-    rows = []
+    rows, removed = [], []
     for name in ('PM', 'BLEND'):
         for r in s[name].iter_rows(min_row=2, max_col=7, values_only=True):
             if not (r[0] or r[1]): continue
             iid, typ, nm, uom, age, qty = r[1:7]
             cat = str(nm).split()[0].upper() if typ == 'PM-SPECIFIC' and nm else typ
+            if used is not None and _norm(nm) in used:
+                removed.append(nm); continue
             rows.append([iid, typ, cat, nm, uom, age, qty, None])
     # category order: CFC, CTN, ENV, TAG, other PM-SPECIFIC words, PM-GENERIC, PROMO, BLENDB, BLENDS, others
     spec = sorted({r[2] for r in rows if r[1] == 'PM-SPECIFIC'} - {'CFC', 'CTN', 'ENV', 'TAG'})
@@ -204,7 +234,9 @@ def brand_close(wb, ret_path):
     ws.auto_filter.sortState = SortState(ref=f'A3:H{last}', sortCondition=[SortCondition(ref=f'C3:C{last}', descending=False)])
     cats = list(dict.fromkeys(r[2] for r in rows))
     # (item category total table removed at user's request)
-    return {'PM+blend rows': len(rows), 'categories': cats}
+    info = {'PM+blend rows': len(rows), 'categories': cats}
+    if used is not None: info['removed (used by week-plan FGs)'] = removed
+    return info
 
 # ---------------- TBGS_CFC_CTN ----------------
 def cfc_ctn(wb, floor_path, bom, cmaster):
@@ -377,7 +409,7 @@ def update_contract_master(wb, mc_path):
     return len(cm)
 
 def generate(template, out, report_date, bom, plan, ret, floor, continent_file=None,
-             wms_manual=None, m4=None, wms_stock=None, dispatch=None, contractor_file=None, plan_prev=None):
+             wms_manual=None, m4=None, wms_stock=None, dispatch=None, contractor_file=None, plan_prev=None, exploded_bom=None):
     """Build the daily report workbook. Either `wms_manual` (WMS_VS_M4_NEW file) or `m4` + `wms_stock` (+ `dispatch`) is required.
     Returns a dict with a short summary per sheet."""
     if not wms_manual and not (m4 and wms_stock):
@@ -389,7 +421,13 @@ def generate(template, out, report_date, bom, plan, ret, floor, continent_file=N
     if contractor_file: summary['CONTRACT MASTER'] = {'machine lines': update_contract_master(wb, contractor_file)}
     summary['DAILY REPORT'] = daily_report(wb, plan, b[0], report_date, plan_prev)
     summary['WMS VS M4'] = wms_vs_m4(wb, wms_manual, report_date, m4, wms_stock, dispatch)
-    summary['BRAND CLOSE -NOT DONE'] = brand_close(wb, ret)
+    plan_items = summary['DAILY REPORT'].pop('_items')
+    used = None
+    if exploded_bom:
+        comp = load_exploded(exploded_bom)
+        used = materials_used(comp, plan_items)
+        summary['DAILY REPORT']['week-plan FGs not in Exploded BOM'] = sorted({i for i in plan_items if _norm(i) not in comp})
+    summary['BRAND CLOSE -NOT DONE'] = brand_close(wb, ret, used)
     cm = continent_master(wb, read_continent_file(continent_file) if continent_file else None)
     summary['TBGS_CFC_CTN'] = cfc_ctn(wb, floor, b, cm)
     summary['TBGS_CFC_CTN']['continent master items'] = len(cm)
@@ -409,5 +447,5 @@ if __name__ == '__main__':
     a = dict(arg.split('=', 1) for arg in sys.argv[1:])
     res = generate(a['template'], a['out'], datetime.datetime.strptime(a['date'], '%d-%m-%Y'), a['bom'], a['plan'],
                    a['ret'], a['floor'], a.get('continent'),
-                   a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'), a.get('plan_monday'))
+                   a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'), a.get('plan_monday'), a.get('exploded'))
     for k, v in res.items(): print(k, v)

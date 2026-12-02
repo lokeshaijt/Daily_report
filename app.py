@@ -41,6 +41,8 @@ else:
 
 st.subheader("4. Masters")
 bom = st.file_uploader("BOM Routing Grid", type=["xlsx"], key="bom")
+exploded = st.file_uploader("Exploded BOM (optional) – raw materials used by week-plan items are left out of BRAND CLOSE -NOT DONE",
+                            type=["xlsx"], key="exploded")
 with st.expander("Optional updates"):
     continent = st.file_uploader("Continent list to add/update (ITEM NAME, CONTINANT) – .xlsx / .csv / .tsv",
                                  type=["xlsx", "csv", "tsv", "txt"], key="continent")
@@ -68,7 +70,7 @@ if st.button("Generate report", type="primary", disabled=bool(missing)):
     with st.spinner("Generating…"):
         with tempfile.TemporaryDirectory() as tmp:
             paths = {k: save(v, os.path.join(tmp, k)) for k, v in {
-                'template': template, 'plan': plan, 'plan_monday': plan_monday, 'floor': floor, 'ret': ret, 'bom': bom,
+                'template': template, 'plan': plan, 'plan_monday': plan_monday, 'exploded': exploded, 'floor': floor, 'ret': ret, 'bom': bom,
                 'm4_summary': m4, 'wms_stock': wms_stock, 'dispatch': dispatch, 'wms_manual': wms_manual,
                 'continent': continent, 'contractor': contractor}.items()}
             # every upload must be the export its box asks for
@@ -89,7 +91,7 @@ if st.button("Generate report", type="primary", disabled=bool(missing)):
                     bom=paths['bom'], plan=paths['plan'], ret=paths['ret'], floor=paths['floor'],
                     continent_file=paths['continent'], wms_manual=paths['wms_manual'],
                     m4=paths['m4_summary'], wms_stock=paths['wms_stock'], dispatch=paths['dispatch'],
-                    contractor_file=paths['contractor'], plan_prev=paths['plan_monday'])
+                    contractor_file=paths['contractor'], plan_prev=paths['plan_monday'], exploded_bom=paths['exploded'])
                 with open(out, "rb") as f:
                     data = f.read()
             except Exception as e:  # show the reason instead of a blank page
