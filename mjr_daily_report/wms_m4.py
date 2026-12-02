@@ -6,6 +6,12 @@ import openpyxl, datetime, collections
 PM_WORDS = {'ENV', 'CFC', 'CTN', 'TAG', 'TRAY', 'POUCH', 'LAMINATED', 'LABEL', 'STICKER', 'LINER', 'SLEEVE',
             'LEAFLET', 'INNER', 'POLY', 'BOPP', 'FILTER', 'DIVIDER', 'BLEND', 'BOX', 'SHRINK', 'TEAR', 'GUM'}
 EXCLUDED = []
+# WMS item codes booked under the wrong item -> (M4 item id, name)
+WMS_ITEM_MAP = {603: (19190, 'INDUS 12/100 DC ENV TBGS(BLEND 786)')}
+
+
+def map_wms_item(iid, name):
+    return WMS_ITEM_MAP.get(int(iid), (int(iid), name))
 # FG / PZ warehouses of both locations (MDK CBE and MDK CBE 2), as in the manual M4 lot data
 FG_WH = ('WH-FG-MDKCBE', 'WH-FG-MDKCBE2')
 PZ_WH = ('WH-PZ1-MDKCBE', 'WH-PZ1-MDKCBE2')
@@ -50,8 +56,9 @@ def read_wms(path, max_date=None):
         rd = r[h['receiving_date']] if 'receiving_date' in h else None
         if max_date is not None and isinstance(rd, datetime.datetime) and rd.date() > max_date.date():
             SKIPPED_RECEIPTS.append((int(iid), str(r[h['item_name']]).strip(), r[h['total_cfc']] or 0, rd)); continue
-        tot[int(iid)] += r[h['total_cfc']] or 0
-        names.setdefault(int(iid), str(r[h['item_name']]).strip())
+        iid, nm = map_wms_item(iid, str(r[h['item_name']]).strip())
+        tot[iid] += r[h['total_cfc']] or 0
+        names.setdefault(iid, nm)
     return tot, names
 
 

@@ -84,7 +84,8 @@ def read_dispatch(path):
     for r in rows:
         iid = r[h['item_code']]
         if not isinstance(iid, (int, float)): continue
-        tot[int(iid)] += num(r[h['CFC']]); names.setdefault(int(iid), str(r[h['item_name']]).strip()); pallets.add(r[h['pallet_no']])
+        iid, nm = W.map_wms_item(iid, str(r[h['item_name']]).strip())
+        tot[iid] += num(r[h['CFC']]); names.setdefault(iid, nm); pallets.add(r[h['pallet_no']])
     return tot, names, pallets
 
 def wms_vs_m4(wb, manual_path, report_date, m4=None, wmsstock=None, dispatch=None):
