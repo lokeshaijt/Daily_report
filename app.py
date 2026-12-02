@@ -23,7 +23,9 @@ template = st.file_uploader("Previous DAILY_REPORT .xlsx (formats, CONTRACT MAST
                             type=["xlsx"], key="template")
 
 st.subheader("2. Daily files")
-plan = st.file_uploader("Week-wise Planning report", type=["xlsx"], key="plan")
+plan = st.file_uploader("Week-wise Planning report (today)", type=["xlsx"], key="plan")
+plan_monday = st.file_uploader("Week-wise Planning report of Monday / yesterday (optional) – fills MONDAY WEEK PLAN; EXCESS / SHORT are against it",
+                               type=["xlsx"], key="plan_monday")
 floor = st.file_uploader("Floor Stock Report", type=["xlsx"], key="floor")
 ret = st.file_uploader("Combine CBE Material to return from Floor Report", type=["xlsx"], key="ret")
 
@@ -48,7 +50,8 @@ with st.expander("Optional updates"):
 def save(upload, folder):
     if upload is None:
         return None
-    path = os.path.join(folder, upload.name)
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, os.path.basename(upload.name))
     with open(path, "wb") as f:
         f.write(upload.getbuffer())
     return path
@@ -64,16 +67,16 @@ missing = [k for k, v in required.items() if v is None]
 if st.button("Generate report", type="primary", disabled=bool(missing)):
     with st.spinner("Generating…"):
         with tempfile.TemporaryDirectory() as tmp:
-            paths = {k: save(v, tmp) for k, v in {
-                'template': template, 'plan': plan, 'floor': floor, 'ret': ret, 'bom': bom,
+            paths = {k: save(v, os.path.join(tmp, k)) for k, v in {
+                'template': template, 'plan': plan, 'plan_monday': plan_monday, 'floor': floor, 'ret': ret, 'bom': bom,
                 'm4_summary': m4, 'wms_stock': wms_stock, 'dispatch': dispatch, 'wms_manual': wms_manual,
                 'continent': continent, 'contractor': contractor}.items()}
             # every upload must be the export its box asks for
             problems = []
-            for key, upload in (('template', template), ('plan', plan), ('floor', floor), ('ret', ret), ('bom', bom),
+            for key, upload in (('template', template), ('plan', plan), ('plan_monday', plan_monday), ('floor', floor), ('ret', ret), ('bom', bom),
                                 ('m4_summary', m4), ('wms_stock', wms_stock), ('dispatch', dispatch), ('wms_manual', wms_manual)):
                 if paths[key]:
-                    msg = check(key, paths[key])
+                    msg = check('plan' if key == 'plan_monday' else key, paths[key])
                     if msg: problems.append(f"**{upload.name}** {msg}")
             if problems:
                 st.error("Please check the uploads:\n\n" + "\n\n".join("- " + p for p in problems))
@@ -86,7 +89,7 @@ if st.button("Generate report", type="primary", disabled=bool(missing)):
                     bom=paths['bom'], plan=paths['plan'], ret=paths['ret'], floor=paths['floor'],
                     continent_file=paths['continent'], wms_manual=paths['wms_manual'],
                     m4=paths['m4_summary'], wms_stock=paths['wms_stock'], dispatch=paths['dispatch'],
-                    contractor_file=paths['contractor'])
+                    contractor_file=paths['contractor'], plan_prev=paths['plan_monday'])
                 with open(out, "rb") as f:
                     data = f.read()
             except Exception as e:  # show the reason instead of a blank page

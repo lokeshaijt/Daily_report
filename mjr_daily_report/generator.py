@@ -37,44 +37,89 @@ def num(v):
     except ValueError: return 0
 
 # ---------------- DAILY REPORT ----------------
-def daily_report(wb, plan_path, grp, report_date):
-    ws = wb['DAILY REPORT']
+def read_plan(plan_path):
+    """'Report For plan' -> (week no, {(machine line, item): [booked week plan, produced]})."""
     pw = openpyxl.load_workbook(plan_path, data_only=True)['Report For plan']
     week = re.search(r'WEEK-(\d+)', str(pw['D1'].value)).group(1)
-    cur, rows = None, []
+    cur, out = None, collections.OrderedDict()
     for r in pw.iter_rows(min_row=3, values_only=True):
         if r[0]: cur = r[0]
         if r[1] is None: continue
-        p, a = num(r[4]), num(r[8])
-        if p or a: rows.append((str(cur).strip(), str(r[1]).strip(), p, a))
+        k = (str(r[1]).strip(), str(cur).strip())
+        v = out.setdefault(k, [0, 0]); v[0] += num(r[4]); v[1] += num(r[8])
+    return week, out
+
+
+def _add_monday_column(ws):
+    """old layout ITEM..CONTRACTOR | TOTAL WEEK PLAN | PDN | EXCESS | SHORT | REMARK  ->
+       insert MONDAY WEEK PLAN at E (TOTAL WEEK PLAN becomes TODAY WEEK PLAN)."""
+    if str(ws.cell(7, 5).value or '').strip().upper().startswith('MONDAY'):
+        return
+    from openpyxl.utils import get_column_letter as L
+    merges = [m for m in ws.merged_cells.ranges if m.max_row <= 7]
+    for m in merges: ws.unmerge_cells(str(m))
+    for r in range(1, 9):
+        for c in range(10, 4, -1):                       # move E..I one column right
+            src, dst = ws.cell(r, c - 1), ws.cell(r, c)
+            dst.value = src.value; dst._style = copy.copy(src._style)
+        ws.cell(r, 5).value = None
+    widths = {c: ws.column_dimensions[L(c)].width for c in range(5, 10)}
+    for c in range(5, 10): ws.column_dimensions[L(c + 1)].width = widths[c]
+    ws.column_dimensions['E'].width = widths[5]
+    for m in merges:
+        ws.merge_cells(start_row=m.min_row, start_column=m.min_col, end_row=m.max_row,
+                       end_column=m.max_col + 1 if m.max_col >= 5 else m.max_col)
+    ws.cell(7, 5).value = 'MONDAY WEEK PLAN'; ws.cell(7, 6).value = 'TODAY WEEK PLAN'
+
+
+def daily_report(wb, plan_path, grp, report_date, plan_prev=None):
+    """plan_prev: Monday's (start of week) planning report -> MONDAY WEEK PLAN column; EXCESS/SHORT are against it."""
+    ws = wb['DAILY REPORT']
+    week, cur = read_plan(plan_path)
+    monday = (str(ws.cell(7, 5).value or '').strip().upper().startswith('MONDAY')) or bool(plan_prev)
+    prev = read_plan(plan_prev)[1] if plan_prev else {}
+    if monday: _add_monday_column(ws)
+    keys = [k for k, v in cur.items() if v[0] or v[1]] + [k for k, v in prev.items() if v[0] and k not in cur]
+    rows = []
+    for k in keys:
+        p, a = cur.get(k, [0, 0]); mp = prev.get(k, [0, 0])[0] if plan_prev else p
+        rows.append((k[1], k[0], p, a, mp))
     rows.sort(key=lambda x: (x[1], x[0]))
     ws['A4'] = f'WEEK NO: {week}'
     ws['A5'] = f'DATE :{report_date:%d-%m-%Y}(SHIFT A & B)'
+    ncol = 10 if monday else 9
     style = [copy.copy(ws.cell(8, c)._style) for c in range(1, 15)]
     cf = [rule for rng in ws.conditional_formatting for rule in rng.rules]
     clear_below(ws, 8, 14)
     LABEL = {'TBGS-CFC': 'CFC', 'TBGS-CTN': 'CTN', 'TBGS-LOOSE': 'TBGS-LOOSE'}
-    for i, (item, line, p, a) in enumerate(rows):
+    for i, (item, line, p, a, mp) in enumerate(rows):
         n = 8 + i; g = grp.get(item)
-        vals = [item, LABEL.get(g, g), line, f'=IFERROR(VLOOKUP(C{n},\'CONTRACT MASTER\'!A:B,2,0),"")', p, a,
-                f'=IF(E{n}<F{n},F{n}-E{n},0)', f'=IF(E{n}<F{n},0,E{n}-F{n})', None]
+        contr = f'=IFERROR(VLOOKUP(C{n},\'CONTRACT MASTER\'!A:B,2,0),"")'
+        if monday:
+            vals = [item, LABEL.get(g, g), line, contr, mp, p, a, f'=IF(E{n}<G{n},G{n}-E{n},0)', f'=IF(E{n}<G{n},0,E{n}-G{n})', None]
+        else:
+            vals = [item, LABEL.get(g, g), line, contr, p, a, f'=IF(E{n}<F{n},F{n}-E{n},0)', f'=IF(E{n}<F{n},0,E{n}-F{n})', None]
         for c in range(1, 15):
-            cell = ws.cell(n, c, vals[c - 1] if c <= 9 else None); cell._style = copy.copy(style[c - 1])
+            cell = ws.cell(n, c, vals[c - 1] if c <= ncol else None); cell._style = copy.copy(style[c - 1])
     last = 7 + len(rows)
+    exc_col = 8 if monday else 7                       # EXCESS column (1-based)
     ws.auto_filter.ref = f'A7:N{last}'; ws.auto_filter.filterColumn = []; ws.auto_filter.sortState = None
-    # open the report filtered to items with EXCESS production only (column G > 0)
+    # open the report filtered to items with EXCESS production only
     from openpyxl.worksheet.filters import FilterColumn, CustomFilters, CustomFilter
-    ws.auto_filter.filterColumn.append(FilterColumn(colId=6, customFilters=CustomFilters(customFilter=[CustomFilter(operator='greaterThan', val='0')])))
+    ws.auto_filter.filterColumn.append(FilterColumn(colId=exc_col - 1, customFilters=CustomFilters(customFilter=[CustomFilter(operator='greaterThan', val='0')])))
     excess_rows = 0
-    for i, (item, line, p, a) in enumerate(rows):
-        hide = not (a > p); ws.row_dimensions[8 + i].hidden = hide; excess_rows += (not hide)
+    for i, (item, line, p, a, mp) in enumerate(rows):
+        hide = not (a > mp); ws.row_dimensions[8 + i].hidden = hide; excess_rows += (not hide)
     ws.conditional_formatting = ConditionalFormattingList()
-    for rule in cf: ws.conditional_formatting.add(f'H8:H{last}', rule)
-    end = last                      # nothing below the plan vs actual table
-    ws.print_area = f'A1:I{end}'
-    missing = sorted({line for _, line, _, _ in rows if line not in {r[0] for r in wb['CONTRACT MASTER'].iter_rows(min_row=2, values_only=True) if r[0]}})
-    return {'week': week, 'plan rows': len(rows), 'excess rows shown': excess_rows, 'no contractor': missing,
+    from openpyxl.utils import get_column_letter as L
+    for rule in cf: ws.conditional_formatting.add(f'{L(exc_col + 1)}8:{L(exc_col + 1)}{last}', rule)
+    ws.print_area = f'A1:{L(ncol)}{last}'               # nothing below the plan vs actual table
+    missing = sorted({line for _, line, *_ in rows if line not in {r[0] for r in wb['CONTRACT MASTER'].iter_rows(min_row=2, values_only=True) if r[0]}})
+    info = {'week': week, 'plan rows': len(rows), 'excess rows shown': excess_rows, 'no contractor': missing,
             'no UOM': [it for it, *_ in rows if it not in grp]}
+    if plan_prev:
+        info['items only in Monday plan'] = sum(1 for k in keys if k not in cur)
+    return info
 
 # ---------------- WMS VS M4 + RAW ----------------
 def read_dispatch(path):
@@ -332,7 +377,7 @@ def update_contract_master(wb, mc_path):
     return len(cm)
 
 def generate(template, out, report_date, bom, plan, ret, floor, continent_file=None,
-             wms_manual=None, m4=None, wms_stock=None, dispatch=None, contractor_file=None):
+             wms_manual=None, m4=None, wms_stock=None, dispatch=None, contractor_file=None, plan_prev=None):
     """Build the daily report workbook. Either `wms_manual` (WMS_VS_M4_NEW file) or `m4` + `wms_stock` (+ `dispatch`) is required.
     Returns a dict with a short summary per sheet."""
     if not wms_manual and not (m4 and wms_stock):
@@ -342,7 +387,7 @@ def generate(template, out, report_date, bom, plan, ret, floor, continent_file=N
     b = load_bom(bom)
     summary = {}
     if contractor_file: summary['CONTRACT MASTER'] = {'machine lines': update_contract_master(wb, contractor_file)}
-    summary['DAILY REPORT'] = daily_report(wb, plan, b[0], report_date)
+    summary['DAILY REPORT'] = daily_report(wb, plan, b[0], report_date, plan_prev)
     summary['WMS VS M4'] = wms_vs_m4(wb, wms_manual, report_date, m4, wms_stock, dispatch)
     summary['BRAND CLOSE -NOT DONE'] = brand_close(wb, ret)
     cm = continent_master(wb, read_continent_file(continent_file) if continent_file else None)
@@ -364,5 +409,5 @@ if __name__ == '__main__':
     a = dict(arg.split('=', 1) for arg in sys.argv[1:])
     res = generate(a['template'], a['out'], datetime.datetime.strptime(a['date'], '%d-%m-%Y'), a['bom'], a['plan'],
                    a['ret'], a['floor'], a.get('continent'),
-                   a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'))
+                   a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'), a.get('plan_monday'))
     for k, v in res.items(): print(k, v)
