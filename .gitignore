@@ -7,3 +7,5 @@ data/
 *.xlsx
 *.xls
 *.tsv
+# the report template (formats + CONTRACT / CONTINENT MASTER, no stock data) is part of the code
+!mjr_daily_report/template/DAILY_REPORT_template.xlsx

@@ -1,4 +1,6 @@
-"""Generate the full DAILY REPORT workbook from the day's input files, using the formatted report in data/template.xlsx as template."""
+"""Generate the full DAILY REPORT workbook from the day's input files.
+Layout, CONTRACT MASTER and CONTINENT MASTER come from the bundled template/DAILY_REPORT_template.xlsx,
+or from a previous DAILY_REPORT when one is given."""
 import openpyxl, copy, sys, re, collections, datetime
 from openpyxl.styles import PatternFill, Font, Border, Side, Alignment
 from openpyxl.formatting.formatting import ConditionalFormattingList
@@ -6,6 +8,8 @@ from openpyxl.worksheet.filters import SortState, SortCondition
 from mjr_daily_report.formula_utils import shift_formula
 from mjr_daily_report.sheet_utils import remove_groupings
 from mjr_daily_report import wms_m4 as W
+import os
+DEFAULT_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'template', 'DAILY_REPORT_template.xlsx')
 
 thin = Side(style='thin'); ALL = Border(left=thin, right=thin, top=thin, bottom=thin)
 ORANGE = PatternFill('solid', fgColor='FFC000'); NAVY = '1F3864'
@@ -291,7 +295,7 @@ def cfc_ctn(wb, floor_path, bom, cmaster):
     ws = wb['TBGS_CFC_CTN']
     # layout: A item, B continent, C stock CFC, D cases/pallet, E =C-D, F,G,H hidden, I days since production,
     #         J CTN name (one row per carton in the FG's BOM), K stock qty CTN, L days stock available (CTN)
-    tr = next(r for r in range(3, ws.max_row + 1) if isinstance(ws.cell(r, 5).value, str) and ws.cell(r, 11).value is not None)
+    tr = next((r for r in range(3, ws.max_row + 1) if isinstance(ws.cell(r, 5).value, str) and ws.cell(r, 11).value is not None), 3)
     style = [copy.copy(ws.cell(tr, c)._style) for c in range(1, 13)]
     clear_below(ws, 3, 14)
     ACC0 = '_ * #,##0_ ;_ * \\-#,##0_ ;_ * "-"??_ ;_ @_ '
@@ -415,7 +419,7 @@ def generate(template, out, report_date, bom, plan, ret, floor, continent_file=N
     if not wms_manual and not (m4 and wms_stock):
         raise ValueError('Give either the manual WMS VS M4 file, or the M4 Stock Report Summary + WMS Stock Report.')
     W.reset()
-    wb = openpyxl.load_workbook(template)
+    wb = openpyxl.load_workbook(template or DEFAULT_TEMPLATE)
     b = load_bom(bom)
     summary = {}
     if contractor_file: summary['CONTRACT MASTER'] = {'machine lines': update_contract_master(wb, contractor_file)}
@@ -442,10 +446,10 @@ def generate(template, out, report_date, bom, plan, ret, floor, continent_file=N
 
 
 if __name__ == '__main__':
-    # CLI: python -m mjr_daily_report.generator template=.. out=.. date=dd-mm-yyyy bom=.. plan=.. ret=.. floor=.. [continent=<xlsx/tsv>]
+    # CLI: python -m mjr_daily_report.generator [template=previous report] out=.. date=dd-mm-yyyy bom=.. plan=.. ret=.. floor=.. [continent=<xlsx/tsv>]
     #      (wms=<manual WMS_VS_M4_NEW>) or (m4=.. wmsstock=.. [dispatch=..])
     a = dict(arg.split('=', 1) for arg in sys.argv[1:])
-    res = generate(a['template'], a['out'], datetime.datetime.strptime(a['date'], '%d-%m-%Y'), a['bom'], a['plan'],
+    res = generate(a.get('template'), a['out'], datetime.datetime.strptime(a['date'], '%d-%m-%Y'), a['bom'], a['plan'],
                    a['ret'], a['floor'], a.get('continent'),
                    a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'), a.get('plan_monday'), a.get('exploded'))
     for k, v in res.items(): print(k, v)

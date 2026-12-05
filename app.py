@@ -19,8 +19,8 @@ report_date = st.date_input("Report date (default: yesterday)", value=datetime.d
                             format="DD-MM-YYYY")
 
 st.subheader("1. Template")
-template = st.file_uploader("Previous DAILY_REPORT .xlsx (formats, CONTRACT MASTER and CONTINENT MASTER are taken from it)",
-                            type=["xlsx"], key="template")
+st.caption("The report layout, CONTRACT MASTER and CONTINENT MASTER are built in. Upload a previous DAILY_REPORT only if you want to carry over master changes made in it.")
+template = st.file_uploader("Previous DAILY_REPORT .xlsx (optional)", type=["xlsx"], key="template")
 
 st.subheader("2. Daily files")
 plan = st.file_uploader("Week-wise Planning report (today)", type=["xlsx"], key="plan")
@@ -59,7 +59,7 @@ def save(upload, folder):
     return path
 
 
-required = {"Template": template, "Planning report": plan, "Floor Stock": floor, "Material to return": ret, "BOM": bom}
+required = {"Planning report": plan, "Floor Stock": floor, "Material to return": ret, "BOM": bom}
 if mode.startswith("Raw"):
     required.update({"M4 Stock Report Summary": m4, "WMS Stock Report": wms_stock})
 else:
