@@ -62,6 +62,30 @@ def read_wms(path, max_date=None):
     return tot, names
 
 
+def read_transfer(path, gen_date=None):
+    """M4 Transaction Report -> {item id: WMS TRANSFER qty into the FG warehouse} (subtracted from M4 FG stock).
+    gen_date: the report's From/To date must be this date (a report for another period is refused)."""
+    ws = openpyxl.load_workbook(path, read_only=True).worksheets[0]
+    hdr = None; out = collections.Counter(); period = {}
+    for r in ws.iter_rows(values_only=True):
+        if hdr is None:
+            if r and r[0] in ('From Date:', 'To Date:'): period[r[0]] = str(r[1]).strip()
+            if r and 'Transaction Type' in r and 'Item Id' in r and 'Qty' in r: hdr = {k: i for i, k in enumerate(r) if k}
+            continue
+        if not r or not isinstance(r[hdr['Item Id']], (int, float)): continue
+        if str(r[hdr['Transaction Type']] or '').strip().upper() != 'WMS TRANSFER': continue
+        if 'To Warehouse' in hdr and str(r[hdr['To Warehouse']] or '').strip() not in FG_WH: continue
+        out[int(r[hdr['Item Id']])] += r[hdr['Qty']] or 0
+    if hdr is None:
+        raise ValueError('Transaction Report: header row with Transaction Type / Item Id / Qty not found')
+    if gen_date is not None and period:
+        want = gen_date.strftime('%d-%m-%Y')
+        if any(v != want for v in period.values()):
+            raise ValueError(f"Transaction Report is for {period.get('From Date:')} to {period.get('To Date:')}, "
+                             f"expected {want} (the day after the report date). Export it again for {want}.")
+    return out
+
+
 def reset():
     """clear per-run notes (module-level lists are reused across Streamlit runs)."""
     EXCLUDED.clear(); SKIPPED_RECEIPTS.clear()

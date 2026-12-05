@@ -81,7 +81,12 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None):
     ws = wb['DAILY REPORT']
     week, cur = read_plan(plan_path)
     monday = (str(ws.cell(7, 5).value or '').strip().upper().startswith('MONDAY')) or bool(plan_prev)
-    prev = read_plan(plan_prev)[1] if plan_prev else {}
+    prev = {}
+    if plan_prev:
+        pweek, prev = read_plan(plan_prev)
+        if pweek != week:
+            raise ValueError(f'Monday planning report is for WEEK-{pweek} but today\'s planning report is WEEK-{week}. '
+                             f'Upload the planning report of the Monday of WEEK-{week}.')
     if monday: _add_monday_column(ws)
     keys = [k for k, v in cur.items() if v[0] or v[1]] + [k for k, v in prev.items() if v[0] and k not in cur]
     rows = []
@@ -138,7 +143,7 @@ def read_dispatch(path):
         tot[iid] += num(r[h['CFC']]); names.setdefault(iid, nm); pallets.add(r[h['pallet_no']])
     return tot, names, pallets
 
-def wms_vs_m4(wb, manual_path, report_date, m4=None, wmsstock=None, dispatch=None):
+def wms_vs_m4(wb, manual_path, report_date, m4=None, wmsstock=None, dispatch=None, transfer=None):
     raw = []; info = {}
     if manual_path:
         src = openpyxl.load_workbook(manual_path, data_only=True)['WMS VS M4']
@@ -148,6 +153,10 @@ def wms_vs_m4(wb, manual_path, report_date, m4=None, wmsstock=None, dispatch=Non
             raw.append([r[0], r[1], c, d, c - d, f])
     else:
         fg, pz, n1 = W.read_m4(m4); wms, n2 = W.read_wms(wmsstock, max_date=report_date)
+        if transfer:                                   # WMS TRANSFER (PZ -> FG) of the generation day comes off M4 FG stock
+            tq = W.read_transfer(transfer, report_date + datetime.timedelta(days=1))
+            for i, q in tq.items(): fg[i] -= q
+            info['WMS TRANSFER subtracted from M4 (CFC)'] = sum(tq.values()); info['WMS TRANSFER items'] = len(tq)
         skipped = collections.Counter(); [skipped.update({x[1]: x[2]}) for x in W.SKIPPED_RECEIPTS]
         info['WMS receipts after report date excluded (CFC)'] = sum(skipped.values()); info['excluded by item'] = dict(skipped)
         dsp, n3, dpal = read_dispatch(dispatch) if dispatch else (collections.Counter(), {}, set())
@@ -413,7 +422,7 @@ def update_contract_master(wb, mc_path):
     return len(cm)
 
 def generate(template, out, report_date, bom, plan, ret, floor, continent_file=None,
-             wms_manual=None, m4=None, wms_stock=None, dispatch=None, contractor_file=None, plan_prev=None, exploded_bom=None):
+             wms_manual=None, m4=None, wms_stock=None, dispatch=None, contractor_file=None, plan_prev=None, exploded_bom=None, transfer=None):
     """Build the daily report workbook. Either `wms_manual` (WMS_VS_M4_NEW file) or `m4` + `wms_stock` (+ `dispatch`) is required.
     Returns a dict with a short summary per sheet."""
     if not wms_manual and not (m4 and wms_stock):
@@ -424,7 +433,7 @@ def generate(template, out, report_date, bom, plan, ret, floor, continent_file=N
     summary = {}
     if contractor_file: summary['CONTRACT MASTER'] = {'machine lines': update_contract_master(wb, contractor_file)}
     summary['DAILY REPORT'] = daily_report(wb, plan, b[0], report_date, plan_prev)
-    summary['WMS VS M4'] = wms_vs_m4(wb, wms_manual, report_date, m4, wms_stock, dispatch)
+    summary['WMS VS M4'] = wms_vs_m4(wb, wms_manual, report_date, m4, wms_stock, dispatch, transfer)
     plan_items = summary['DAILY REPORT'].pop('_items')
     used = None
     if exploded_bom:
@@ -451,5 +460,5 @@ if __name__ == '__main__':
     a = dict(arg.split('=', 1) for arg in sys.argv[1:])
     res = generate(a.get('template'), a['out'], datetime.datetime.strptime(a['date'], '%d-%m-%Y'), a['bom'], a['plan'],
                    a['ret'], a['floor'], a.get('continent'),
-                   a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'), a.get('plan_monday'), a.get('exploded'))
+                   a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'), a.get('plan_monday'), a.get('exploded'), a.get('transfer'))
     for k, v in res.items(): print(k, v)

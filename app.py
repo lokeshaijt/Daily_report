@@ -24,18 +24,20 @@ template = st.file_uploader("Previous DAILY_REPORT .xlsx (optional)", type=["xls
 
 st.subheader("2. Daily files")
 plan = st.file_uploader("Week-wise Planning report (today)", type=["xlsx"], key="plan")
-plan_monday = st.file_uploader("Week-wise Planning report of Monday / yesterday (optional) – fills MONDAY WEEK PLAN; EXCESS / SHORT are against it",
+plan_monday = st.file_uploader("Week-wise Planning report of Monday of the same week (optional) – fills MONDAY WEEK PLAN; EXCESS / SHORT are against it",
                                type=["xlsx"], key="plan_monday")
 floor = st.file_uploader("Floor Stock Report", type=["xlsx"], key="floor")
 ret = st.file_uploader("Combine CBE Material to return from Floor Report", type=["xlsx"], key="ret")
 
 st.subheader("3. WMS VS M4")
 mode = st.radio("Source", ["Raw files (M4 stock + WMS Stock Report + Dispatch)", "Manual WMS_VS_M4_NEW file"])
-m4 = wms_stock = dispatch = wms_manual = None
+m4 = wms_stock = dispatch = wms_manual = transfer = None
 if mode.startswith("Raw"):
     m4 = st.file_uploader("M4 stock: Stock Report Summary or lot-wise Stock Report", type=["xlsx"], key="m4")
     wms_stock = st.file_uploader("WMS Stock Report (WMS export: item_code, bin_no, total_cfc, pallet_no…)", type=["xlsx"], key="wms")
     dispatch = st.file_uploader("Warehouse Dispatch Based on Date Report (optional)", type=["xlsx"], key="dispatch")
+    transfer = st.file_uploader("M4 Transaction Report – WMS TRANSFER of today (optional; its qty is taken off M4 FG stock)",
+                                type=["xlsx"], key="transfer")
 else:
     wms_manual = st.file_uploader("WMS_VS_M4_NEW .xlsx", type=["xlsx"], key="wms_manual")
 
@@ -71,12 +73,12 @@ if st.button("Generate report", type="primary", disabled=bool(missing)):
         with tempfile.TemporaryDirectory() as tmp:
             paths = {k: save(v, os.path.join(tmp, k)) for k, v in {
                 'template': template, 'plan': plan, 'plan_monday': plan_monday, 'exploded': exploded, 'floor': floor, 'ret': ret, 'bom': bom,
-                'm4_summary': m4, 'wms_stock': wms_stock, 'dispatch': dispatch, 'wms_manual': wms_manual,
+                'm4_summary': m4, 'wms_stock': wms_stock, 'dispatch': dispatch, 'transfer': transfer, 'wms_manual': wms_manual,
                 'continent': continent, 'contractor': contractor}.items()}
             # every upload must be the export its box asks for
             problems = []
             for key, upload in (('template', template), ('plan', plan), ('plan_monday', plan_monday), ('floor', floor), ('ret', ret), ('bom', bom),
-                                ('m4_summary', m4), ('wms_stock', wms_stock), ('dispatch', dispatch), ('wms_manual', wms_manual)):
+                                ('m4_summary', m4), ('wms_stock', wms_stock), ('dispatch', dispatch), ('transfer', transfer), ('wms_manual', wms_manual)):
                 if paths[key]:
                     msg = check('plan' if key == 'plan_monday' else key, paths[key])
                     if msg: problems.append(f"**{upload.name}** {msg}")
@@ -91,7 +93,7 @@ if st.button("Generate report", type="primary", disabled=bool(missing)):
                     bom=paths['bom'], plan=paths['plan'], ret=paths['ret'], floor=paths['floor'],
                     continent_file=paths['continent'], wms_manual=paths['wms_manual'],
                     m4=paths['m4_summary'], wms_stock=paths['wms_stock'], dispatch=paths['dispatch'],
-                    contractor_file=paths['contractor'], plan_prev=paths['plan_monday'], exploded_bom=paths['exploded'])
+                    contractor_file=paths['contractor'], plan_prev=paths['plan_monday'], exploded_bom=paths['exploded'], transfer=paths['transfer'])
                 with open(out, "rb") as f:
                     data = f.read()
             except Exception as e:  # show the reason instead of a blank page

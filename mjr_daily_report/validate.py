@@ -12,6 +12,7 @@ LABELS = {
     'wms_manual': 'manual WMS_VS_M4_NEW file',
     'bom': 'BOM Routing Grid',
     'm4_lot': 'M4 lot-wise Stock Report',
+    'transfer': 'M4 Transaction Report (WMS TRANSFER)',
 }
 
 
@@ -38,6 +39,7 @@ def identify(path):
         rows = _first_rows(wb.worksheets[0])
         flat = set().union(*rows) if rows else set()
         if {'bom hdr item name', 'item_name'} <= flat: return 'bom'
+        if {'transaction type', 'item id', 'qty'} <= flat: return 'transfer'
         if {'warehouse_name', 'itemid'} <= flat: return 'm4_summary'
         if {'lot_code', 'item id', 'warehouse_name'} <= flat: return 'm4_lot'
         if rows and {'pallet_no', 'dispatch_date'} <= rows[0]: return 'dispatch'
