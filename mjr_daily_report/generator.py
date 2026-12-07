@@ -201,7 +201,7 @@ def wms_vs_m4(wb, manual_path, report_date, m4=None, wmsstock=None, dispatch=Non
     else:
         fg, pz, n1 = W.read_m4(m4); wms, n2 = W.read_wms(wmsstock, max_date=report_date)
         if transfer:                                   # WMS TRANSFER (PZ -> FG) of the generation day comes off M4 FG stock
-            tq = W.read_transfer(transfer, report_date + datetime.timedelta(days=1))
+            tq = W.read_transfer(transfer, report_date)
             for i, q in tq.items(): fg[i] -= q
             info['WMS TRANSFER subtracted from M4 (CFC)'] = sum(tq.values()); info['WMS TRANSFER items'] = len(tq)
         skipped = collections.Counter(); [skipped.update({x[1]: x[2]}) for x in W.SKIPPED_RECEIPTS]

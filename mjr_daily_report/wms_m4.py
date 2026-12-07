@@ -62,9 +62,10 @@ def read_wms(path, max_date=None):
     return tot, names
 
 
-def read_transfer(path, gen_date=None):
+def read_transfer(path, report_date=None):
     """M4 Transaction Report -> {item id: WMS TRANSFER qty into the FG warehouse} (subtracted from M4 FG stock).
-    gen_date: the report's From/To date must be this date (a report for another period is refused)."""
+    report_date: the transfers must be from the days after the report date (e.g. 06-12 to 07-12 for a Saturday 05-12
+    report generated on Monday); a report for another period is refused."""
     ws = openpyxl.load_workbook(path, read_only=True).worksheets[0]
     hdr = None; out = collections.Counter(); period = {}
     for r in ws.iter_rows(values_only=True):
@@ -78,11 +79,16 @@ def read_transfer(path, gen_date=None):
         out[int(r[hdr['Item Id']])] += r[hdr['Qty']] or 0
     if hdr is None:
         raise ValueError('Transaction Report: header row with Transaction Type / Item Id / Qty not found')
-    if gen_date is not None and period:
-        want = gen_date.strftime('%d-%m-%Y')
-        if any(v != want for v in period.values()):
-            raise ValueError(f"Transaction Report is for {period.get('From Date:')} to {period.get('To Date:')}, "
-                             f"expected {want} (the day after the report date). Export it again for {want}.")
+    if report_date is not None and period:
+        try:
+            fd, td = (datetime.datetime.strptime(period[k], '%d-%m-%Y').date() for k in ('From Date:', 'To Date:'))
+        except (KeyError, ValueError):
+            fd = td = None
+        rd = report_date.date() if isinstance(report_date, datetime.datetime) else report_date
+        if fd and (fd <= rd or td < fd):
+            nxt = (rd + datetime.timedelta(days=1)).strftime('%d-%m-%Y')
+            raise ValueError(f"Transaction Report is for {period['From Date:']} to {period['To Date:']}; for the {rd:%d-%m-%Y} report "
+                             f"it must start after the report date (From {nxt} to today). Export it again.")
     return out
 
 

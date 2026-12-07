@@ -38,7 +38,7 @@ if mode.startswith("Raw"):
     m4 = st.file_uploader("M4 stock: Stock Report Summary or lot-wise Stock Report", type=["xlsx"], key="m4")
     wms_stock = st.file_uploader("WMS Stock Report (WMS export: item_code, bin_no, total_cfc, pallet_no…)", type=["xlsx"], key="wms")
     dispatch = st.file_uploader("Warehouse Dispatch Based on Date Report (optional)", type=["xlsx"], key="dispatch")
-    transfer = st.file_uploader("M4 Transaction Report – WMS TRANSFER of today (optional; its qty is taken off M4 FG stock)",
+    transfer = st.file_uploader("M4 Transaction Report – WMS TRANSFER from the day after the report date to today (optional; its qty is taken off M4 FG stock)",
                                 type=["xlsx"], key="transfer")
 else:
     wms_manual = st.file_uploader("WMS_VS_M4_NEW .xlsx", type=["xlsx"], key="wms_manual")
