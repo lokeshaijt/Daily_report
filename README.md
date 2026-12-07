@@ -35,7 +35,7 @@ streamlit run app.py
 Command line:
 
 ```bash
-python -m mjr_daily_report.generator [template=prev.xlsx] out=new.xlsx date=26-11-2026 bom=bom.xlsx plan=plan.xlsx [plan_monday=Monday_planning.xlsx] [exploded=Exploded_bom.xlsx] \
+python -m mjr_daily_report.generator [template=prev.xlsx] out=new.xlsx date=26-11-2026 bom=bom.xlsx plan=plan.xlsx [plan_monday=Monday_planning.xlsx] [exploded=Exploded_bom.xlsx] [transfer=Transaction_Report.xlsx] [production=Production_Register.xlsx] \
   ret=material_return.xlsx floor=floor_stock.xlsx m4=stock_summary.xlsx wmsstock=wms_stock.xlsx dispatch=dispatch.xlsx
 ```
 

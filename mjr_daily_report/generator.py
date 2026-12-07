@@ -76,7 +76,26 @@ def _add_monday_column(ws):
     ws.cell(7, 5).value = 'MONDAY WEEK PLAN'; ws.cell(7, 6).value = 'TODAY WEEK PLAN'
 
 
-def daily_report(wb, plan_path, grp, report_date, plan_prev=None):
+def read_production(path, work_center='CFC FORMING'):
+    """M4 Production Register -> ({item name: Production Qty} for the work center, (from date, to date), process dates)."""
+    ws = openpyxl.load_workbook(path, read_only=True, data_only=True).worksheets[0]
+    hdr = None; out = collections.Counter(); period = {}; dates = set()
+    want = ' '.join(work_center.replace('-', ' ').upper().split())
+    for r in ws.iter_rows(values_only=True):
+        if hdr is None:
+            if r and r[0] in ('From Date:', 'To Date:'): period[r[0]] = str(r[1]).strip()
+            if r and 'Work Center' in r and 'Production Qty' in r and 'Item Name' in r: hdr = {k: i for i, k in enumerate(r) if k}
+            continue
+        if not r or not r[hdr['Item Name']]: continue
+        if ' '.join(str(r[hdr['Work Center']] or '').replace('-', ' ').upper().split()) != want: continue
+        out[_norm(r[hdr['Item Name']])] += num(r[hdr['Production Qty']])
+        d = r[hdr['Process_Date']] if 'Process_Date' in hdr else None
+        if isinstance(d, datetime.datetime): dates.add(d.date())
+    if hdr is None: raise ValueError('Production Register: header row with Work Center / Item Name / Production Qty not found')
+    return out, (period.get('From Date:'), period.get('To Date:')), dates
+
+
+def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=None):
     """plan_prev: Monday's (start of week) planning report -> MONDAY WEEK PLAN column; EXCESS/SHORT are against it."""
     ws = wb['DAILY REPORT']
     week, cur = read_plan(plan_path)
@@ -88,12 +107,37 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None):
             raise ValueError(f'Monday planning report is for WEEK-{pweek} but today\'s planning report is WEEK-{week}. '
                              f'Upload the planning report of the Monday of WEEK-{week}.')
     if monday: _add_monday_column(ws)
-    keys = [k for k, v in cur.items() if v[0] or v[1]] + [k for k, v in prev.items() if v[0] and k not in cur]
-    rows = []
-    for k in keys:
-        p, a = cur.get(k, [0, 0]); mp = prev.get(k, [0, 0])[0] if plan_prev else p
-        rows.append((k[1], k[0], p, a, mp))
-    rows.sort(key=lambda x: (x[1], x[0]))
+    prod_info = None
+    if production:
+        # PDN from the Production Register (CFC FORMING); the register has no machine line, so one row per item:
+        # plans of all its machine lines added up, the lines listed together
+        pq, period, pdates = read_production(production)
+        items = collections.OrderedDict()
+        for src, idx in ((cur, 0), (prev, 1)):
+            for (line, item), v in src.items():
+                it = items.setdefault(_norm(item), {'name': item, 'lines': [], 'p': 0, 'mp': 0})
+                if v[0] and line not in it['lines']: it['lines'].append(line)
+                it['p' if idx == 0 else 'mp'] += v[0]
+        names = {}
+        for r in openpyxl.load_workbook(production, read_only=True, data_only=True).worksheets[0].iter_rows(values_only=True):
+            if r and len(r) > 7 and r[7]: names.setdefault(_norm(r[7]), str(r[7]).strip())
+        for k in pq:
+            if k not in items: items[k] = {'name': names.get(k, k), 'lines': [], 'p': 0, 'mp': 0}
+        rows = []
+        for k, it in items.items():
+            a = pq.get(k, 0); mp = it['mp'] if plan_prev else it['p']
+            if it['p'] or mp or a:
+                rows.append((it['name'], ', '.join(sorted(it['lines'])), it['p'], a, mp))
+        prod_info = {'production register period': period, 'production dates': sorted(str(d) for d in pdates),
+                     'CFC FORMING qty': round(sum(pq.values())), 'produced items not in plan': sorted(it['name'] for k, it in items.items() if not it['p'] and not it['mp'] and pq.get(k))}
+    else:
+        keys = [k for k, v in cur.items() if v[0] or v[1]] + [k for k, v in prev.items() if v[0] and k not in cur]
+        rows = []
+        for k in keys:
+            p, a = cur.get(k, [0, 0]); mp = prev.get(k, [0, 0])[0] if plan_prev else p
+            rows.append((k[1], k[0], p, a, mp))
+    rows.sort(key=lambda x: (x[1] or '~', x[0]))
+    cmaster = {str(r[0]).strip(): r[1] for r in wb['CONTRACT MASTER'].iter_rows(min_row=2, values_only=True) if r[0]}
     ws['A4'] = f'WEEK NO: {week}'
     ws['A5'] = f'DATE :{report_date:%d-%m-%Y}(SHIFT A & B)'
     ncol = 10 if monday else 9
@@ -104,6 +148,8 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None):
     for i, (item, line, p, a, mp) in enumerate(rows):
         n = 8 + i; g = grp.get(item)
         contr = f'=IFERROR(VLOOKUP(C{n},\'CONTRACT MASTER\'!A:B,2,0),"")'
+        if ', ' in (line or ''):                       # several machine lines in one row: list their contractors
+            contr = ', '.join(dict.fromkeys(str(cmaster[l]) for l in line.split(', ') if cmaster.get(l))) or None
         if monday:
             vals = [item, LABEL.get(g, g), line, contr, mp, p, a, f'=IF(E{n}<G{n},G{n}-E{n},0)', f'=IF(E{n}<G{n},0,E{n}-G{n})', None]
         else:
@@ -123,12 +169,13 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None):
     from openpyxl.utils import get_column_letter as L
     for rule in cf: ws.conditional_formatting.add(f'{L(exc_col + 1)}8:{L(exc_col + 1)}{last}', rule)
     ws.print_area = f'A1:{L(ncol)}{last}'               # nothing below the plan vs actual table
-    missing = sorted({line for _, line, *_ in rows if line not in {r[0] for r in wb['CONTRACT MASTER'].iter_rows(min_row=2, values_only=True) if r[0]}})
+    missing = sorted({l for _, line, *_ in rows for l in (line or '').split(', ') if l and l not in cmaster})
     info = {'week': week, 'plan rows': len(rows), 'excess rows shown': excess_rows, 'no contractor': missing,
             'no UOM': [it for it, *_ in rows if it not in grp]}
     info['_items'] = [r[0] for r in rows]
+    if prod_info: info.update(prod_info)
     if plan_prev:
-        info['items only in Monday plan'] = sum(1 for k in keys if k not in cur)
+        info['items only in Monday plan'] = sum(1 for r in rows if r[4] and not r[2]) if production else sum(1 for k in keys if k not in cur)
     return info
 
 # ---------------- WMS VS M4 + RAW ----------------
@@ -422,7 +469,7 @@ def update_contract_master(wb, mc_path):
     return len(cm)
 
 def generate(template, out, report_date, bom, plan, ret, floor, continent_file=None,
-             wms_manual=None, m4=None, wms_stock=None, dispatch=None, contractor_file=None, plan_prev=None, exploded_bom=None, transfer=None):
+             wms_manual=None, m4=None, wms_stock=None, dispatch=None, contractor_file=None, plan_prev=None, exploded_bom=None, transfer=None, production=None):
     """Build the daily report workbook. Either `wms_manual` (WMS_VS_M4_NEW file) or `m4` + `wms_stock` (+ `dispatch`) is required.
     Returns a dict with a short summary per sheet."""
     if not wms_manual and not (m4 and wms_stock):
@@ -432,7 +479,7 @@ def generate(template, out, report_date, bom, plan, ret, floor, continent_file=N
     b = load_bom(bom)
     summary = {}
     if contractor_file: summary['CONTRACT MASTER'] = {'machine lines': update_contract_master(wb, contractor_file)}
-    summary['DAILY REPORT'] = daily_report(wb, plan, b[0], report_date, plan_prev)
+    summary['DAILY REPORT'] = daily_report(wb, plan, b[0], report_date, plan_prev, production)
     summary['WMS VS M4'] = wms_vs_m4(wb, wms_manual, report_date, m4, wms_stock, dispatch, transfer)
     plan_items = summary['DAILY REPORT'].pop('_items')
     used = None
@@ -460,5 +507,5 @@ if __name__ == '__main__':
     a = dict(arg.split('=', 1) for arg in sys.argv[1:])
     res = generate(a.get('template'), a['out'], datetime.datetime.strptime(a['date'], '%d-%m-%Y'), a['bom'], a['plan'],
                    a['ret'], a['floor'], a.get('continent'),
-                   a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'), a.get('plan_monday'), a.get('exploded'), a.get('transfer'))
+                   a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'), a.get('plan_monday'), a.get('exploded'), a.get('transfer'), a.get('production'))
     for k, v in res.items(): print(k, v)

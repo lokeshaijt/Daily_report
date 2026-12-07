@@ -26,6 +26,8 @@ st.subheader("2. Daily files")
 plan = st.file_uploader("Week-wise Planning report (today)", type=["xlsx"], key="plan")
 plan_monday = st.file_uploader("Week-wise Planning report of Monday of the same week (optional) – fills MONDAY WEEK PLAN; EXCESS / SHORT are against it",
                                type=["xlsx"], key="plan_monday")
+production = st.file_uploader("Production Register for the week (optional) – PDN ACHIEVED = Production Qty of work center CFC FORMING; "
+                              "one row per item (machine lines listed together)", type=["xlsx"], key="production")
 floor = st.file_uploader("Floor Stock Report", type=["xlsx"], key="floor")
 ret = st.file_uploader("Combine CBE Material to return from Floor Report", type=["xlsx"], key="ret")
 
@@ -72,12 +74,12 @@ if st.button("Generate report", type="primary", disabled=bool(missing)):
     with st.spinner("Generating…"):
         with tempfile.TemporaryDirectory() as tmp:
             paths = {k: save(v, os.path.join(tmp, k)) for k, v in {
-                'template': template, 'plan': plan, 'plan_monday': plan_monday, 'exploded': exploded, 'floor': floor, 'ret': ret, 'bom': bom,
+                'template': template, 'plan': plan, 'plan_monday': plan_monday, 'production': production, 'exploded': exploded, 'floor': floor, 'ret': ret, 'bom': bom,
                 'm4_summary': m4, 'wms_stock': wms_stock, 'dispatch': dispatch, 'transfer': transfer, 'wms_manual': wms_manual,
                 'continent': continent, 'contractor': contractor}.items()}
             # every upload must be the export its box asks for
             problems = []
-            for key, upload in (('template', template), ('plan', plan), ('plan_monday', plan_monday), ('floor', floor), ('ret', ret), ('bom', bom),
+            for key, upload in (('template', template), ('plan', plan), ('plan_monday', plan_monday), ('production', production), ('floor', floor), ('ret', ret), ('bom', bom),
                                 ('m4_summary', m4), ('wms_stock', wms_stock), ('dispatch', dispatch), ('transfer', transfer), ('wms_manual', wms_manual)):
                 if paths[key]:
                     msg = check('plan' if key == 'plan_monday' else key, paths[key])
@@ -93,7 +95,7 @@ if st.button("Generate report", type="primary", disabled=bool(missing)):
                     bom=paths['bom'], plan=paths['plan'], ret=paths['ret'], floor=paths['floor'],
                     continent_file=paths['continent'], wms_manual=paths['wms_manual'],
                     m4=paths['m4_summary'], wms_stock=paths['wms_stock'], dispatch=paths['dispatch'],
-                    contractor_file=paths['contractor'], plan_prev=paths['plan_monday'], exploded_bom=paths['exploded'], transfer=paths['transfer'])
+                    contractor_file=paths['contractor'], plan_prev=paths['plan_monday'], exploded_bom=paths['exploded'], transfer=paths['transfer'], production=paths['production'])
                 with open(out, "rb") as f:
                     data = f.read()
             except Exception as e:  # show the reason instead of a blank page
