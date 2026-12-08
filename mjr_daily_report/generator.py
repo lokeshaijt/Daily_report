@@ -95,11 +95,30 @@ def read_production(path, work_center='CFC FORMING'):
     return out, (period.get('From Date:'), period.get('To Date:')), dates
 
 
+def _remove_monday_column(ws):
+    """template has MONDAY WEEK PLAN at E but no Monday plan given -> drop it (TODAY WEEK PLAN moves to E)."""
+    if not str(ws.cell(7, 5).value or '').strip().upper().startswith('MONDAY'):
+        return
+    from openpyxl.utils import get_column_letter as L
+    merges = [m for m in ws.merged_cells.ranges if m.max_row <= 7]
+    for m in merges: ws.unmerge_cells(str(m))
+    for r in range(1, 9):
+        for c in range(5, 10):                           # move F..J one column left
+            src, dst = ws.cell(r, c + 1), ws.cell(r, c)
+            dst.value = src.value; dst._style = copy.copy(src._style)
+        ws.cell(r, 10).value = None
+    for c in range(5, 10): ws.column_dimensions[L(c)].width = ws.column_dimensions[L(c + 1)].width
+    for m in merges:
+        if m.min_col == 5 and m.max_col == 5: continue
+        ws.merge_cells(start_row=m.min_row, start_column=m.min_col if m.min_col <= 5 else m.min_col - 1,
+                       end_row=m.max_row, end_column=m.max_col - 1 if m.max_col >= 5 else m.max_col)
+
+
 def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=None):
     """plan_prev: Monday's (start of week) planning report -> MONDAY WEEK PLAN column; EXCESS/SHORT are against it."""
     ws = wb['DAILY REPORT']
     week, cur = read_plan(plan_path)
-    monday = (str(ws.cell(7, 5).value or '').strip().upper().startswith('MONDAY')) or bool(plan_prev)
+    monday = bool(plan_prev)                           # MONDAY WEEK PLAN column only when Monday's plan is given
     prev = {}
     if plan_prev:
         pweek, prev = read_plan(plan_prev)
@@ -107,6 +126,7 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=Non
             raise ValueError(f'Monday planning report is for WEEK-{pweek} but today\'s planning report is WEEK-{week}. '
                              f'Upload the planning report of the Monday of WEEK-{week}.')
     if monday: _add_monday_column(ws)
+    else: _remove_monday_column(ws)
     prod_info = None
     if production:
         # PDN from the Production Register (CFC FORMING); the register has no machine line, so one row per item:
