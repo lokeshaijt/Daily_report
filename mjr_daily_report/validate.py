@@ -14,6 +14,7 @@ LABELS = {
     'm4_lot': 'M4 lot-wise Stock Report',
     'transfer': 'M4 Transaction Report (WMS TRANSFER)',
     'production': 'M4 Production Register',
+    'order_status': 'Order Status Report',
 }
 
 
@@ -34,6 +35,7 @@ def identify(path):
         names = set(wb.sheetnames)
         if {'DAILY REPORT', 'TBGS_CFC_CTN'} <= names: return 'template'
         if 'Report For plan' in names: return 'plan'
+        if any(n.strip().lower() == 'order status-by shipment date' for n in names): return 'order_status'
         if {'TBGS_CFC', 'TBGS_CTN', 'TBGS-LOOSE'} <= names and 'DAILY REPORT' not in names: return 'floor'
         if {'WMS VS M4', 'M4 DATA'} <= names or {'WMS VS M4', 'WMS DATA'} <= names: return 'wms_manual'
         if {'PM', 'BLEND'} <= names: return 'ret'

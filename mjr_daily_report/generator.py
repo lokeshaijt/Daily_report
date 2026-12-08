@@ -114,7 +114,43 @@ def _remove_monday_column(ws):
                        end_row=m.max_row, end_column=m.max_col - 1 if m.max_col >= 5 else m.max_col)
 
 
-def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=None):
+def read_order_status(path):
+    """Order Status Report, sheet 'Order Status-By shipment Date' -> ({item name: Pending Prod summed over its orders}, report date text)."""
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    sh = next((w for w in wb.worksheets if w.title.strip().lower() == 'order status-by shipment date'), None)
+    if sh is None: raise ValueError("Order Status Report: sheet 'Order Status-By shipment Date' not found")
+    hdr = None; out = collections.Counter(); title = None
+    for r in sh.iter_rows(values_only=True):
+        if hdr is None:
+            for v in r or ():
+                if isinstance(v, str) and 'order status' in v.lower() and not title: title = v.strip()
+            if r and 'Prod Name' in r and 'Pending Prod' in r: hdr = {k: i for i, k in enumerate(r) if k}
+            continue
+        name = r[hdr['Prod Name']] if r and len(r) > hdr['Prod Name'] else None
+        if not name or not str(name).strip(): continue
+        out[_norm(name)] += num(r[hdr['Pending Prod']])
+    wb.close()
+    if hdr is None: raise ValueError('Order Status Report: header row with Prod Name / Pending Prod not found')
+    m = re.search(r'(\d{2}-\d{2}-\d{4})', title or '')
+    return out, (m.group(1) if m else None)
+
+
+def _insert_pending_header(ws, col):
+    """put PENDING PRODUCTION in header row 7 at col (REMARK moves one column right) and widen the title merges."""
+    from openpyxl.utils import get_column_letter as L
+    merges = [m for m in ws.merged_cells.ranges if m.max_row <= 7]
+    for m in merges: ws.unmerge_cells(str(m))
+    rem = ws.cell(7, col)
+    ws.cell(7, col + 1).value = rem.value; ws.cell(7, col + 1)._style = copy.copy(rem._style)
+    ws.column_dimensions[L(col + 1)].width = ws.column_dimensions[L(col)].width
+    ws.cell(7, col).value = 'PENDING PRODUCTION'; ws.cell(7, col)._style = copy.copy(ws.cell(7, col - 1)._style)
+    ws.column_dimensions[L(col)].width = max(ws.column_dimensions[L(col - 1)].width or 12, 14)
+    for m in merges:
+        ws.merge_cells(start_row=m.min_row, start_column=m.min_col, end_row=m.max_row,
+                       end_column=m.max_col + 1 if m.max_col >= col - 1 else m.max_col)
+
+
+def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=None, order_status=None):
     """plan_prev: Monday's (start of week) planning report -> MONDAY WEEK PLAN column; EXCESS/SHORT are against it."""
     ws = wb['DAILY REPORT']
     week, cur = read_plan(plan_path)
@@ -162,6 +198,12 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=Non
     ws['A5'] = f'DATE :{report_date:%d-%m-%Y}(SHIFT A & B)'
     ncol = 10 if monday else 9
     style = [copy.copy(ws.cell(8, c)._style) for c in range(1, 15)]
+    pend = None
+    if order_status:                                   # PENDING PRODUCTION (Order Status Report) before REMARK
+        pend, os_date = read_order_status(order_status)
+        _insert_pending_header(ws, ncol)
+        style.insert(ncol - 1, copy.copy(style[ncol - 2])); style = style[:14]
+        ncol += 1
     cf = [rule for rng in ws.conditional_formatting for rule in rng.rules]
     clear_below(ws, 8, 14)
     LABEL = {'TBGS-CFC': 'CFC', 'TBGS-CTN': 'CTN', 'TBGS-LOOSE': 'TBGS-LOOSE'}
@@ -174,6 +216,7 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=Non
             vals = [item, LABEL.get(g, g), line, contr, mp, p, a, f'=IF(E{n}<G{n},G{n}-E{n},0)', f'=IF(E{n}<G{n},0,E{n}-G{n})', None]
         else:
             vals = [item, LABEL.get(g, g), line, contr, p, a, f'=IF(E{n}<F{n},F{n}-E{n},0)', f'=IF(E{n}<F{n},0,E{n}-F{n})', None]
+        if pend is not None: vals.insert(-1, pend.get(_norm(item), 0))
         for c in range(1, 15):
             cell = ws.cell(n, c, vals[c - 1] if c <= ncol else None); cell._style = copy.copy(style[c - 1])
     last = 7 + len(rows)
@@ -194,6 +237,10 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=Non
             'no UOM': [it for it, *_ in rows if it not in grp]}
     info['_items'] = [r[0] for r in rows]
     if prod_info: info.update(prod_info)
+    if pend is not None:
+        info['order status date'] = os_date
+        info['PENDING PRODUCTION total'] = round(sum(pend.get(_norm(r[0]), 0) for r in rows))
+        info['items not in Order Status (pending 0)'] = len([r for r in rows if _norm(r[0]) not in pend])
     if plan_prev:
         info['items only in Monday plan'] = sum(1 for r in rows if r[4] and not r[2]) if production else sum(1 for k in keys if k not in cur)
     return info
@@ -489,7 +536,7 @@ def update_contract_master(wb, mc_path):
     return len(cm)
 
 def generate(template, out, report_date, bom, plan, ret, floor, continent_file=None,
-             wms_manual=None, m4=None, wms_stock=None, dispatch=None, contractor_file=None, plan_prev=None, exploded_bom=None, transfer=None, production=None):
+             wms_manual=None, m4=None, wms_stock=None, dispatch=None, contractor_file=None, plan_prev=None, exploded_bom=None, transfer=None, production=None, order_status=None):
     """Build the daily report workbook. Either `wms_manual` (WMS_VS_M4_NEW file) or `m4` + `wms_stock` (+ `dispatch`) is required.
     Returns a dict with a short summary per sheet."""
     if not wms_manual and not (m4 and wms_stock):
@@ -499,7 +546,7 @@ def generate(template, out, report_date, bom, plan, ret, floor, continent_file=N
     b = load_bom(bom)
     summary = {}
     if contractor_file: summary['CONTRACT MASTER'] = {'machine lines': update_contract_master(wb, contractor_file)}
-    summary['DAILY REPORT'] = daily_report(wb, plan, b[0], report_date, plan_prev, production)
+    summary['DAILY REPORT'] = daily_report(wb, plan, b[0], report_date, plan_prev, production, order_status)
     summary['WMS VS M4'] = wms_vs_m4(wb, wms_manual, report_date, m4, wms_stock, dispatch, transfer)
     plan_items = summary['DAILY REPORT'].pop('_items')
     used = None
@@ -527,5 +574,5 @@ if __name__ == '__main__':
     a = dict(arg.split('=', 1) for arg in sys.argv[1:])
     res = generate(a.get('template'), a['out'], datetime.datetime.strptime(a['date'], '%d-%m-%Y'), a['bom'], a['plan'],
                    a['ret'], a['floor'], a.get('continent'),
-                   a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'), a.get('plan_monday'), a.get('exploded'), a.get('transfer'), a.get('production'))
+                   a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'), a.get('plan_monday'), a.get('exploded'), a.get('transfer'), a.get('production'), a.get('orderstatus'))
     for k, v in res.items(): print(k, v)
