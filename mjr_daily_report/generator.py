@@ -192,6 +192,9 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=Non
         for k in keys:
             p, a = cur.get(k, [0, 0]); mp = prev.get(k, [0, 0])[0] if plan_prev else p
             rows.append((k[1], k[0], p, a, mp))
+    # items with no planning qty (today's plan, or Monday's when given) are left out
+    dropped = sorted({r[0] for r in rows if not (r[2] or (plan_prev and r[4]))})
+    rows = [r for r in rows if r[2] or (plan_prev and r[4])]
     rows.sort(key=lambda x: (x[1] or '~', x[0]))
     cmaster = {str(r[0]).strip(): r[1] for r in wb['CONTRACT MASTER'].iter_rows(min_row=2, values_only=True) if r[0]}
     ws['A4'] = f'WEEK NO: {week}'
@@ -237,6 +240,7 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=Non
             'no UOM': [it for it, *_ in rows if it not in grp]}
     info['_items'] = [r[0] for r in rows]
     if prod_info: info.update(prod_info)
+    info['left out (no planning qty)'] = dropped
     if pend is not None:
         info['order status date'] = os_date
         info['PENDING PRODUCTION total'] = round(sum(pend.get(_norm(r[0]), 0) for r in rows))
