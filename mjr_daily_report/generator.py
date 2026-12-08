@@ -484,13 +484,18 @@ def loose(wb, floor_path):
             v = c.value
             if isinstance(v, str) and v.startswith('='): v = shift_formula(v)
             if t.value != v: t.value = v; n += 1
-    # Item Name (column B): wrapped, wide column, fixed single-height rows (rows must not grow with the text)
-    ws.column_dimensions['B'].width = 54
+    # column widths / row heights as in the user's layout (E stays hidden); Item Name wide enough for one line
+    LOOSE_WIDTHS = {'A': 19, 'B': 70.3, 'C': 6.1, 'D': 14.1, 'F': 12.9, 'G': 12.3, 'H': 14.1, 'I': 9.1, 'J': 11.6,
+                    'K': 11.1, 'L': 9.4, 'M': 10.3, 'N': 9.4, 'O': 12.4, 'P': 12.6, 'Q': 17.3}
+    for col, w in LOOSE_WIDTHS.items(): ws.column_dimensions[col].width = w
+    ws.column_dimensions['E'].hidden = True
+    ws.row_dimensions[1].height = 16.5
+    ws.row_dimensions[2].height = 58.5
     last = max([r for r in range(3, ws.max_row + 1) if ws.cell(r, 2).value] or [2])
     for r in range(3, last + 1):
         c = ws.cell(r, 2)
         c.alignment = Alignment(horizontal=c.alignment.horizontal, vertical='center', wrap_text=True)
-        ws.row_dimensions[r].height = 18
+        ws.row_dimensions[r].height = 18.75
     return {'cells updated': n}
 
 
