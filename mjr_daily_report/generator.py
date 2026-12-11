@@ -204,7 +204,7 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=Non
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     pend = None
     if order_status: pend, os_date = read_order_status(order_status)
-    heads = ['ITEM NAME', 'UOM', 'MACHINE LINE', 'CONTRACTOR'] + (['PENDING PRODUCTION'] if pend is not None else []) + \
+    heads = ['ITEM NAME', 'UOM', 'MACHINE LINE', 'CONTRACTOR', 'PENDING PRODUCTION'] + \
             (['MONDAY WEEK PLAN'] if monday else []) + ['TODAY WEEK PLAN', 'PDN ACHIEVED', 'EXCESS', 'SHORT', 'REMARK']
     ncol = len(heads); col = {h: i + 1 for i, h in enumerate(heads)}
     PLAN = L(col['MONDAY WEEK PLAN' if monday else 'TODAY WEEK PLAN']); PDN = L(col['PDN ACHIEVED'])
