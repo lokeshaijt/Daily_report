@@ -197,43 +197,73 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=Non
     rows = [r for r in rows if r[2] or (plan_prev and r[4])]
     rows.sort(key=lambda x: (x[1] or '~', x[0]))
     cmaster = {str(r[0]).strip(): r[1] for r in wb['CONTRACT MASTER'].iter_rows(min_row=2, values_only=True) if r[0]}
-    ws['A4'] = f'WEEK NO: {week}'
-    ws['A5'] = f'DATE :{report_date:%d-%m-%Y}(SHIFT A & B)'
-    ncol = 10 if monday else 9
-    style = [copy.copy(ws.cell(8, c)._style) for c in range(1, 15)]
+    # ---- layout (user's format from 12/2026): title rows 1-4, header row 5, data from row 6
+    # columns: ITEM | UOM | MACHINE LINE | CONTRACTOR | [PENDING PRODUCTION] | [MONDAY WEEK PLAN] | TODAY WEEK PLAN |
+    #          PDN ACHIEVED | EXCESS | SHORT | REMARK
+    from openpyxl.utils import get_column_letter as L
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     pend = None
-    if order_status:                                   # PENDING PRODUCTION (Order Status Report) before REMARK
-        pend, os_date = read_order_status(order_status)
-        _insert_pending_header(ws, ncol)
-        style.insert(ncol - 1, copy.copy(style[ncol - 2])); style = style[:14]
-        ncol += 1
+    if order_status: pend, os_date = read_order_status(order_status)
+    heads = ['ITEM NAME', 'UOM', 'MACHINE LINE', 'CONTRACTOR'] + (['PENDING PRODUCTION'] if pend is not None else []) + \
+            (['MONDAY WEEK PLAN'] if monday else []) + ['TODAY WEEK PLAN', 'PDN ACHIEVED', 'EXCESS', 'SHORT', 'REMARK']
+    ncol = len(heads); col = {h: i + 1 for i, h in enumerate(heads)}
+    PLAN = L(col['MONDAY WEEK PLAN' if monday else 'TODAY WEEK PLAN']); PDN = L(col['PDN ACHIEVED'])
+    exc_col = col['EXCESS']
     cf = [rule for rng in ws.conditional_formatting for rule in rng.rules]
-    clear_below(ws, 8, 14)
+    for m in list(ws.merged_cells.ranges): ws.unmerge_cells(str(m))
+    clear_below(ws, 1, 16)
+    ws.freeze_panes = None
+    navy, orange, blue, light = '1F3864', 'C55A11', '2F5597', 'D9E1F2'
+    thin = Side(style='thin'); box = Border(left=thin, right=thin, top=thin, bottom=thin)
+    def band(r, text, fill, size, h):
+        ws.merge_cells(start_row=r, start_column=1, end_row=r + (1 if r == 1 else 0), end_column=ncol)
+        c = ws.cell(r, 1, text); c.font = Font(name='Calibri', size=size, bold=True, color='FFFFFF')
+        c.fill = PatternFill('solid', fgColor=fill); c.alignment = Alignment(horizontal='center', vertical='center')
+        if h: ws.row_dimensions[r].height = h
+    band(1, 'Madhu Jayanti Intl. Pvt. Ltd.', navy, 18, None)
+    band(3, f'DAILY REPORT - Week {week} - {report_date:%d/%m/%Y}(SHIFT A&B)', orange, 14, 18)
+    band(4, 'PLAN VS ACTUAL (EXCESS OR SHORT PRODUCTION)', blue, 12, 15.6)
+    for c in range(2, ncol + 1):
+        for r in (1, 2, 3, 4): ws.cell(r, c).fill = PatternFill('solid', fgColor={1: navy, 2: navy, 3: orange, 4: blue}[r])
+    ws.cell(2, 1).fill = PatternFill('solid', fgColor=navy)
+    ws.row_dimensions[5].height = 30
+    for h, c in col.items():
+        x = ws.cell(5, c, h); x.font = Font(name='Calibri', size=11, bold=True, color=navy)
+        x.fill = PatternFill('solid', fgColor=light); x.border = box
+        x.alignment = Alignment(horizontal='left', vertical='bottom', wrap_text=True)
+    widths = {'ITEM NAME': 71, 'UOM': 15.7, 'MACHINE LINE': 23.1, 'CONTRACTOR': 16.4, 'PENDING PRODUCTION': 16.4,
+              'MONDAY WEEK PLAN': 14.6, 'TODAY WEEK PLAN': 14.6, 'PDN ACHIEVED': 16.9, 'EXCESS': 13.3, 'SHORT': 9.9, 'REMARK': 45.3}
+    for c in range(1, 17): ws.column_dimensions[L(c)].hidden = False
+    for h, c in col.items(): ws.column_dimensions[L(c)].width = widths[h]
+    for c in range(ncol + 1, 17): ws.column_dimensions[L(c)].width = 9
+    NUM = '_ * #,##0_ ;_ * \\-#,##0_ ;_ * "-"??_ ;_ @_ '
+    BOLD = {'ITEM NAME', 'UOM', 'MACHINE LINE', 'TODAY WEEK PLAN', 'PDN ACHIEVED'}
     LABEL = {'TBGS-CFC': 'CFC', 'TBGS-CTN': 'CTN', 'TBGS-LOOSE': 'TBGS-LOOSE'}
+    F0 = 6
     for i, (item, line, p, a, mp) in enumerate(rows):
-        n = 8 + i; g = grp.get(item)
+        n = F0 + i; g = grp.get(item)
         contr = f'=IFERROR(VLOOKUP(C{n},\'CONTRACT MASTER\'!A:B,2,0),"")'
         if ', ' in (line or ''):                       # several machine lines in one row: list their contractors
             contr = ', '.join(dict.fromkeys(str(cmaster[l]) for l in line.split(', ') if cmaster.get(l))) or None
-        if monday:
-            vals = [item, LABEL.get(g, g), line, contr, mp, p, a, f'=IF(E{n}<G{n},G{n}-E{n},0)', f'=IF(E{n}<G{n},0,E{n}-G{n})', None]
-        else:
-            vals = [item, LABEL.get(g, g), line, contr, p, a, f'=IF(E{n}<F{n},F{n}-E{n},0)', f'=IF(E{n}<F{n},0,E{n}-F{n})', None]
-        if pend is not None: vals.insert(-1, pend.get(_norm(item), 0))
-        for c in range(1, 15):
-            cell = ws.cell(n, c, vals[c - 1] if c <= ncol else None); cell._style = copy.copy(style[c - 1])
-    last = 7 + len(rows)
-    exc_col = 8 if monday else 7                       # EXCESS column (1-based)
-    ws.auto_filter.ref = f'A7:N{last}'; ws.auto_filter.filterColumn = []; ws.auto_filter.sortState = None
+        v = {'ITEM NAME': item, 'UOM': LABEL.get(g, g), 'MACHINE LINE': line, 'CONTRACTOR': contr,
+             'PENDING PRODUCTION': pend.get(_norm(item), 0) if pend is not None else None, 'MONDAY WEEK PLAN': mp,
+             'TODAY WEEK PLAN': p, 'PDN ACHIEVED': a,
+             'EXCESS': f'=IF({PLAN}{n}<{PDN}{n},{PDN}{n}-{PLAN}{n},0)', 'SHORT': f'=IF({PLAN}{n}<{PDN}{n},0,{PLAN}{n}-{PDN}{n})', 'REMARK': None}
+        for h, c in col.items():
+            x = ws.cell(n, c, v[h]); x.border = box
+            x.font = Font(name='Calibri', size=11, bold=h in BOLD)
+            if c > 4 and h != 'REMARK': x.number_format = NUM
+    last = F0 - 1 + len(rows)
+    ws.auto_filter.ref = f'A5:{L(ncol)}{last}'; ws.auto_filter.filterColumn = []; ws.auto_filter.sortState = None
     # open the report filtered to items with EXCESS production only
     from openpyxl.worksheet.filters import FilterColumn, CustomFilters, CustomFilter
     ws.auto_filter.filterColumn.append(FilterColumn(colId=exc_col - 1, customFilters=CustomFilters(customFilter=[CustomFilter(operator='greaterThan', val='0')])))
     excess_rows = 0
     for i, (item, line, p, a, mp) in enumerate(rows):
-        hide = not (a > mp); ws.row_dimensions[8 + i].hidden = hide; excess_rows += (not hide)
+        hide = not (a > mp); ws.row_dimensions[F0 + i].hidden = hide; excess_rows += (not hide)
     ws.conditional_formatting = ConditionalFormattingList()
-    from openpyxl.utils import get_column_letter as L
-    for rule in cf: ws.conditional_formatting.add(f'{L(exc_col + 1)}8:{L(exc_col + 1)}{last}', rule)
+    for rule in cf: ws.conditional_formatting.add(f'{L(exc_col + 1)}{F0}:{L(exc_col + 1)}{last}', rule)
+    ws.freeze_panes = f'A{F0}'
     ws.print_area = f'A1:{L(ncol)}{last}'               # nothing below the plan vs actual table
     missing = sorted({l for _, line, *_ in rows for l in (line or '').split(', ') if l and l not in cmaster})
     info = {'week': week, 'plan rows': len(rows), 'excess rows shown': excess_rows, 'no contractor': missing,
