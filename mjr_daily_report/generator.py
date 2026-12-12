@@ -354,7 +354,25 @@ def load_exploded(path):
             if len(r) > 3 and r[1] and r[3] and _norm(r[1]) not in ('FG NAME',):
                 comp[_norm(r[1])].add(_norm(r[3]))
     if not comp: raise ValueError('Exploded BOM: no FG Name / Item Name rows found')
+    for fg, parts in EXTRA_EXPLODED.items():          # FGs missing from the Exploded BOM export, given by the user
+        comp[_norm(fg)] |= {_norm(p) for p in parts}
     return comp
+
+
+# BOM lines for FGs not yet in the Exploded BOM export (from the user, 12-2026); merged into the uploaded file
+EXTRA_EXPLODED = {
+    'BLUE DIAMOND 12/100 DC ENV TBGS WITH SHOPPING BAG': [
+        'CTN BLUE DIAMOND 100 DC ENV TBGS', 'CFC BLUE DIAMOND 12/100 DC ENV TBGS', 'BOPP GUM TAPE 2 INCH - 650 MTS',
+        'SHOPPING BAG BLUE DIAMOND'],
+    'GV HIBISCUS 24/25 DC ENV TBGS': [
+        'CFC GV HIBISCUS 24/25 DC ENV TBGS', 'CTN GV HIBISCUS 25 DC ENV TBGS', 'ENV GV HIBISCUS DC ENV TBGS',
+        'BLEND HIBISCUS BLACK TEA TB', 'BOPP GUM TAPE 2 INCH - 650 MTS', 'BOPP FILM 190 MM',
+        'STRETCH CLING FILM 20 INCH (500 MM)', 'FILTER PAPER 94 MM', 'THREAD FOR TEABAG', 'ALUMINIUM WIRE'],
+    'INDUS COCKTAIL 24/25 DC ENV TBGS': [
+        'CFC INDUS COCKTAIL 24/25 DC ENV TBGS', 'CTN INDUS COCKTAIL 25 DC ENV TBGS', 'ENV INDUS COCKTAIL DC TBGS',
+        'BLEND BLACK TEA COCKTAIL TBC', 'BOPP GUM TAPE 2 INCH - 650 MTS', 'BOPP FILM 190 MM',
+        'STRETCH CLING FILM 20 INCH (500 MM)', 'FILTER PAPER 94 MM', 'THREAD FOR TEABAG', 'ALUMINIUM WIRE'],
+}
 
 
 def materials_used(comp, fgs):
