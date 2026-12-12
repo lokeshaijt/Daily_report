@@ -406,6 +406,7 @@ def cfc_ctn(wb, floor_path, bom, cmaster):
     cfc = [list(r[1:13]) for r in fs['TBGS_CFC'].iter_rows(min_row=2, max_col=13, values_only=True) if r[1]]
     ctn = {}
     for s in ('TBGS_CTN', 'PKT_CTN'):
+        if s not in fs.sheetnames: continue           # PKT_CTN is sometimes left out of the floor report
         for r in fs[s].iter_rows(min_row=2, max_col=8, values_only=True):
             if r[1]: ctn[str(r[1]).strip()] = r
     def ctns_for(fg):
