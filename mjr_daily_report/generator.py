@@ -340,6 +340,12 @@ def wms_vs_m4(wb, manual_path, report_date, m4=None, wmsstock=None, dispatch=Non
         sh['A1'] = report_date; sh['A1'].number_format = 'dd-mm-yyyy'
     shown = sorted([r for r in raw if r[4] != 0], key=lambda r: r[4])
     fill(ws, shown); fill(rs, raw); rs.sheet_state = 'hidden'
+    # filter WMS VS M4 on pdn entry qty (col G) < 0; rows outside the filter are hidden
+    from openpyxl.worksheet.filters import FilterColumn, CustomFilters, CustomFilter
+    ws.auto_filter.filterColumn.append(FilterColumn(colId=6, customFilters=CustomFilters(customFilter=[CustomFilter(operator='lessThan', val='0')])))
+    for k, r in enumerate(shown, 3):
+        if r[4] + r[5] >= 0: ws.row_dimensions[k].hidden = True
+    info['pdn entry qty < 0 (visible)'] = sum(r[4] + r[5] < 0 for r in shown)
     wb.move_sheet(rs, offset=wb.sheetnames.index('WMS VS M4') - wb.sheetnames.index('WMS VS M4 RAW') + 1)
     return {**info, 'raw items': len(raw), 'shown': len(shown), 'M4<WMS': sum(r[4] < 0 for r in shown), 'M4>WMS': sum(r[4] > 0 for r in shown)}
 
