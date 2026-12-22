@@ -396,7 +396,12 @@ def materials_used(comp, fgs):
 
 def brand_close(wb, ret_path, used=None):
     """used: names of raw materials used by week-plan FGs (from the Exploded BOM) -> left out of the sheet."""
-    ws = wb['BRAND CLOSE -NOT DONE']; s = openpyxl.load_workbook(ret_path, data_only=True)
+    ws = wb['BRAND CLOSE -NOT DONE']
+    if not ret_path:                                   # Material to return file not given: empty sheet with a note
+        clear_below(ws, 3, 9); ws.auto_filter.ref = 'A2:H3'
+        ws.cell(3, 4, 'Material to return from Floor Report not uploaded - sheet not updated').font = Font(bold=True, color='C00000')
+        return {'PM+blend rows': 0, 'note': 'no Material to return file'}
+    s = openpyxl.load_workbook(ret_path, data_only=True)
     # columns: A item id, B item type, C item category, D item name, E UOM, F ageing, G stock qty, H remarks
     rows, removed = [], []
     for name in ('PM', 'BLEND'):
@@ -641,6 +646,6 @@ if __name__ == '__main__':
     #      (wms=<manual WMS_VS_M4_NEW>) or (m4=.. wmsstock=.. [dispatch=..])
     a = dict(arg.split('=', 1) for arg in sys.argv[1:])
     res = generate(a.get('template'), a['out'], datetime.datetime.strptime(a['date'], '%d-%m-%Y'), a['bom'], a['plan'],
-                   a['ret'], a['floor'], a.get('continent'),
+                   a.get('ret'), a['floor'], a.get('continent'),
                    a.get('wms'), a.get('m4'), a.get('wmsstock'), a.get('dispatch'), a.get('contractor'), a.get('plan_monday'), a.get('exploded'), a.get('transfer'), a.get('production'), a.get('orderstatus'))
     for k, v in res.items(): print(k, v)
