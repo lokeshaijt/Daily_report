@@ -275,8 +275,14 @@ def daily_report(wb, plan_path, grp, report_date, plan_prev=None, production=Non
         info['order status date'] = os_date
         # rule (12/2026): PENDING PRODUCTION is frozen at the Monday Order Status Report of the report week
         wk_mon = report_date - datetime.timedelta(days=report_date.weekday())
-        if os_date != f'{wk_mon:%d-%m-%Y}':
-            info['WARNING order status'] = f'not the Monday ({wk_mon:%d-%m-%Y}) Order Status Report - upload that one'
+        # (if there is no Monday report, the first one of the week is used, e.g. 22-12-2026 for week 52)
+        try: od = datetime.datetime.strptime(os_date or '', '%d-%m-%Y').date()
+        except ValueError: od = None
+        wm = wk_mon.date() if isinstance(wk_mon, datetime.datetime) else wk_mon
+        if od is None or not (wm <= od <= wm + datetime.timedelta(days=6)):
+            info['WARNING order status'] = f'not from the report week ({wm:%d-%m-%Y} ..) - upload the Monday (or first) Order Status Report of that week'
+        elif od != wm:
+            info['order status note'] = f'not Monday - first Order Status Report of the week ({os_date}) used'
         info['PENDING PRODUCTION total'] = round(sum(pend.get(_norm(r[0]), 0) for r in rows))
         info['items not in Order Status (pending 0)'] = len([r for r in rows if _norm(r[0]) not in pend])
     if plan_prev:

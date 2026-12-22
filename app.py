@@ -28,7 +28,7 @@ plan_monday = st.file_uploader("Week-wise Planning report of Monday of the same 
                                type=["xlsx"], key="plan_monday")
 production = st.file_uploader("Production Register for the week (optional) – PDN ACHIEVED = Production Qty of work center CFC FORMING; "
                               "one row per item (machine lines listed together)", type=["xlsx"], key="production")
-order_status = st.file_uploader("MONDAY Order Status Report of the report week (optional, used all week) – PENDING PRODUCTION = Pending Prod per Prod Name, sheet 'Order Status-By shipment Date'",
+order_status = st.file_uploader("MONDAY (or first) Order Status Report of the report week (optional, used all week) – PENDING PRODUCTION = Pending Prod per Prod Name, sheet 'Order Status-By shipment Date'",
                                 type=["xlsx"], key="order_status")
 floor = st.file_uploader("Floor Stock Report", type=["xlsx"], key="floor")
 ret = st.file_uploader("Combine CBE Material to return from Floor Report", type=["xlsx"], key="ret")
